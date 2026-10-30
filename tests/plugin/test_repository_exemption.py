@@ -9,6 +9,7 @@ import sys
 from unittest import mock
 
 from tests.plugin import test_repository_environment as environments
+from tests.plugin.shell_helpers import bash_argv, bash_version, child_environment
 from agent_workflow.hooks.handlers import outbound
 
 
@@ -37,14 +38,6 @@ class RepositoryExemptionTest(environments.RepositoryFixture):
     def assert_child(self, prefix, inherited, effective):
         observer = shlex.join([sys.executable, "-B", "-I", "-c",
                                'import json, os; print(json.dumps(os.environ.get("GH_REPO")))'])
-        environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp)}
-        if inherited is not None:
-            environment["GH_REPO"] = inherited
-        process = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", prefix + observer],
-                                 cwd=self.work, env=environment, capture_output=True, text=True, timeout=10)
-        self.assertEqual(process.returncode, 0, process.stderr)
-        self.assertEqual(process.stderr, "")
-        self.assertEqual(json.loads(process.stdout), effective)
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("GH_REPO", None)
             if inherited is not None:
@@ -53,6 +46,20 @@ class RepositoryExemptionTest(environments.RepositoryFixture):
             self.assertEqual(len(commands), 1)
             self.assertEqual(commands[0][2], effective or "")
             self.assert_decisions(prefix + self.gh, effective or "example/owned")
+        with self.subTest(phase="live Bash", prefix=prefix, inherited=inherited):
+            command = bash_argv(self, minimum=(4, 2) if "declare -g" in prefix else (3, 2))
+            process = subprocess.run(command + [prefix + observer], cwd=self.work,
+                                     env=child_environment(self.tmp, inherited),
+                                     capture_output=True, text=True, timeout=10)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            if bash_version(command[0]) < (4, 0) and prefix in {
+                    "GH_REPO=example/other readonly GH_REPO; ",
+                    "GH_REPO=example/other declare -r GH_REPO; ",
+                    "GH_REPO=example/other declare -rx GH_REPO; "}:
+                self.assertRegex(process.stderr, r"^[^\n]+: GH_REPO: readonly variable\n$")
+            else:
+                self.assertEqual(process.stderr, "")
+            self.assertEqual(json.loads(process.stdout), effective)
 
     def test_prefix_export_matches_the_actual_child_environment(self):
         for inherited in (None, "example/owned"):

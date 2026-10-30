@@ -45,10 +45,10 @@ class RegistrySeamTest(RegistryTestCase):
                                      "timestamp": store.iso(now), "hasOutput": False}) + "\n")
         return record
 
-    def wait(self, session=EXEC_A):
+    def wait(self, session=EXEC_A, timeout="0.05"):
         output = io.StringIO()
         with redirect_stdout(output):
-            code = cli.main(["wait", "--session", session, "--timeout", "0.0001", "--json"])
+            code = cli.main(["wait", "--session", session, "--timeout", timeout, "--json"])
         self.assertEqual(code, 0)
         return json.loads(output.getvalue())
 
@@ -161,11 +161,11 @@ raise SystemExit(cli.main(["wait", "--children", "--timeout", "0.015", "--json"]
         record, facts = self.start()
         event = {"session_id": EXEC_A, "prompt_id": "human", "transcript_path": str(self.path),
                  "background_tasks": [], "session_crons": [], "last_assistant_message": "Перевірю результат."}
-        self.assertEqual(self.wait()["result"], "timeout")
+        self.assertEqual(self.wait(timeout="0.0001")["result"], "timeout")
         self.assertTrue(transcript.wakeup_tasks(event))
         self.assertIsNone(promise.handle(event, coordinator.Context(event, event_name="Stop")))
         record = self.stop(record, facts, event)
-        pending = self.wait()
+        pending = self.wait(timeout="0.0001")
         self.assertEqual(pending["result"], "timeout", pending)
         self.assertEqual(pending["events"], [])
         self.assertEqual(pending["pending"][0]["state"], "background")
@@ -198,7 +198,7 @@ raise SystemExit(cli.main(["wait", "--children", "--timeout", "0.015", "--json"]
                 self.assertEqual(len(record["background"]), 1)
                 session = next(item for item in view.collect() if item.session_id == sid)
                 self.assertIn("фонові задачі: 1", session.note)
-                actual = self.wait(sid)
+                actual = self.wait(sid, timeout="0.0001")
                 self.assertEqual(actual["result"], "timeout")
                 self.assertEqual(len(actual["pending"][0]["background"]), 1)
                 with self.path.open("a", encoding="utf-8") as handle:
@@ -224,6 +224,6 @@ raise SystemExit(cli.main(["wait", "--children", "--timeout", "0.015", "--json"]
                          "background_tasks": [], "session_crons": []}
                 self.assertEqual(bool(transcript.wakeup_tasks(event)), failed)
                 self.stop(record, facts, event)
-                actual = self.wait(sid)
+                actual = self.wait(sid, timeout="0.0001" if failed else "0.05")
                 self.assertEqual(actual["result"], "timeout" if failed else "event", actual)
                 self.assertEqual(bool(actual["pending"]), failed)

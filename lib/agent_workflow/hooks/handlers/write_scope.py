@@ -448,9 +448,18 @@ def is_device(target: Path) -> bool:
 def within(target: Path, root: Path) -> bool:
     """Both the literal path and its symlink destination must stay within the boundary."""
     real_target, real_root = real(target), real(root)
+    if real_target != real_root and real_root not in real_target.parents:
+        return False
     literal_target, literal_root = Path(os.path.abspath(target)), Path(os.path.abspath(root))
-    return ((literal_target == literal_root or literal_root in literal_target.parents) and
-            (real_target == real_root or real_root in real_target.parents))
+    if literal_target == literal_root or literal_root in literal_target.parents:
+        return True
+    # Resolve aliases above the boundary without erasing links inside it.
+    parent_root = real(literal_root.parent)
+    for parent in literal_target.parents:
+        if real(parent) == parent_root:
+            relative = literal_target.relative_to(parent)
+            return bool(relative.parts and relative.parts[0] == literal_root.name)
+    return False
 
 
 def within_any(target: Path, roots: Iterable[Path]) -> bool:

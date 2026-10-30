@@ -9,6 +9,7 @@ import sys
 from unittest import mock
 
 from tests.plugin import test_repository_environment as environments
+from tests.plugin.shell_helpers import bash_argv, child_environment
 from agent_workflow.hooks.handlers import outbound
 
 
@@ -144,25 +145,26 @@ class RepositoryVariableNamesTest(environments.RepositoryFixture):
                             'import json,os; print(json.dumps(os.environ.get("GH_REPO")))'])
         for writer in (WRITERS[0], WRITERS[1], WRITERS[2], WRITERS[6], WRITERS[7], WRITERS[9], WRITERS[10],
                        WRITERS[11], WRITERS[12]):
-            environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp), "GH_REPO": "example/owned"}
-            result = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", SETUP + writer + child],
-                                    cwd=self.work, env=environment, text=True, capture_output=True, timeout=10)
-            with self.subTest(writer=writer):
+            self.assert_unknown(SETUP + writer + self.gh)
+            with self.subTest(phase="live Bash", writer=writer):
+                command = bash_argv(self, minimum=(4, 3) if " -n " in writer else (3, 2))
+                result = subprocess.run(command + [SETUP + writer + child], cwd=self.work,
+                                        env=child_environment(self.tmp, "example/owned"),
+                                        text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(json.loads(result.stdout), "second/target")
-                self.assert_unknown(SETUP + writer + self.gh)
 
     def test_split_query_options_leave_the_actual_child_environment_unchanged(self):
         child = shlex.join([sys.executable, "-B", "-I", "-c",
                             'import json,os; print(json.dumps(os.environ.get("GH_REPO")))'])
         for options in QUERY_OPTIONS:
             prefix = "command " + options + " source >/dev/null; "
-            result = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", prefix + child], cwd=self.work,
-                                    env={"PATH": "/usr/bin:/bin", "HOME": str(self.tmp), "GH_REPO": "example/owned"},
-                                    text=True, capture_output=True, timeout=10)
-            with self.subTest(options=options):
+            self.assert_owned(prefix + self.gh)
+            with self.subTest(phase="live Bash", options=options):
+                result = subprocess.run(bash_argv(self) + [prefix + child], cwd=self.work,
+                                        env=child_environment(self.tmp, "example/owned"),
+                                        text=True, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, "")
                 self.assertEqual(json.loads(result.stdout), "example/owned")
-                self.assert_owned(prefix + self.gh)

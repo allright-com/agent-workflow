@@ -9,6 +9,7 @@ import sys
 from unittest import mock
 
 from tests.plugin import test_repository_variable_names as names
+from tests.plugin.shell_helpers import bash_argv, child_environment
 from agent_workflow.hooks.handlers import outbound
 
 
@@ -124,18 +125,18 @@ class BuiltinRepositoryQueryTest(names.environments.RepositoryFixture):
                                '"value":os.environ.get("value")}))'])
         for program in ('declare', 'typeset', 'export'):
             command = 'value=text; key=value; ' + program + ' -p "$key" >query.txt; ' + observer
-            result = subprocess.run(['/bin/bash', '--noprofile', '--norc', '-c', command], cwd=self.work,
-                                    env={'PATH': '/usr/bin:/bin', 'HOME': str(self.tmp), 'GH_REPO': 'example/owned'},
-                                    capture_output=True, text=True, timeout=10)
-            with self.subTest(program=program):
+            model_command = command.rsplit(observer, 1)[0] + self.gh
+            if program == 'export':
+                self.assert_unknown(model_command)
+            else:
+                self.assert_owned(model_command)
+            with self.subTest(phase='live Bash', program=program):
+                result = subprocess.run(bash_argv(self) + [command], cwd=self.work,
+                                        env=child_environment(self.tmp, 'example/owned'),
+                                        capture_output=True, text=True, timeout=10)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stderr, '')
                 self.assertEqual(json.loads(result.stdout), {'repository': 'example/owned',
                                                             'value': 'text' if program == 'export' else None})
                 self.assertEqual((self.work / 'query.txt').read_text(), 'declare -- value="text"\n' if program != 'export'
                                  else '')
-                command = command.rsplit(observer, 1)[0] + self.gh
-                if program == 'export':
-                    self.assert_unknown(command)
-                else:
-                    self.assert_owned(command)

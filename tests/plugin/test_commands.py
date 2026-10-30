@@ -264,16 +264,17 @@ class DoctorTest(IsolatedTestCase):
             self.assertEqual((check.state, found), (state, version))
 
     def test_managed_hooks_only_policy(self):
+        unrestricted = doctor.UNVERIFIED if doctor.sys.platform == "darwin" else doctor.SUPPORTED
         managed = self.tmp / "managed"
         managed.mkdir()
         user = self.tmp / "user.json"
-        self.assertEqual(doctor.check_policy(managed, user)[0].state, doctor.SUPPORTED)
+        self.assertEqual(doctor.check_policy(managed, user)[0].state, unrestricted)
         (managed / "managed-settings.json").write_text(json.dumps({"allowManagedHooksOnly": True}), encoding="utf-8")
         self.assertEqual(doctor.check_policy(managed, user)[0].state, doctor.UNSUPPORTED)
         (managed / "managed-settings.d").mkdir()
         (managed / "managed-settings.d" / "10-plugins.json").write_text(
             json.dumps({"enabledPlugins": {doctor.PLUGIN_ID: True}}), encoding="utf-8")
-        self.assertEqual(doctor.check_policy(managed, user)[0].state, doctor.SUPPORTED)
+        self.assertEqual(doctor.check_policy(managed, user)[0].state, unrestricted)
         user.write_text(json.dumps({"disableAllHooks": True}), encoding="utf-8")
         self.assertEqual(doctor.check_policy(managed, user)[0].state, doctor.UNSUPPORTED)
         user.write_text("{broken", encoding="utf-8")

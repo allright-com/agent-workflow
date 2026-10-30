@@ -120,4 +120,5 @@ def temp_roots() -> list:
         roots.add(os.environ["TMPDIR"])
     if sys.platform == "darwin":
         roots.update({"/private/tmp", "/private/var/folders"})
+    roots.update(os.path.realpath(root) for root in tuple(roots))
     return sorted(roots)

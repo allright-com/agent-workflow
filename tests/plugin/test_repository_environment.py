@@ -9,6 +9,7 @@ import sys
 from unittest import mock
 
 from tests.plugin.helpers import IsolatedTestCase
+from tests.plugin.shell_helpers import bash_argv, child_environment
 from tests.plugin.test_boundaries import bash
 from tests.plugin import test_guard_round4 as previous
 from agent_workflow.hooks import coordinator
@@ -76,14 +77,6 @@ class ShellRepositoryTest(RepositoryFixture):
                             ("GH_REPO=example/other env GH_REPO=$GH_REPO ", "example/owned"),
                             ("REPOSITORY=example/owned; GH_REPO=$REPOSITORY ", None)}
         for prefix, inherited, expected in cases:
-            environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp)}
-            if inherited is not None:
-                environment["GH_REPO"] = inherited
-            process = subprocess.run(["bash", "--noprofile", "--norc", "-c", prefix + observer],
-                                     env=environment, cwd=self.work, capture_output=True, text=True, timeout=10)
-            with self.subTest(prefix=prefix, inherited=inherited):
-                self.assertEqual(process.returncode, 0, process.stderr)
-                self.assertEqual(json.loads(process.stdout), expected)
             for role in ("executor", "researcher", "manager"):
                 with self.subTest(prefix=prefix, inherited=inherited, role=role), mock.patch.dict(os.environ, {}, clear=False):
                     os.environ.pop("GH_REPO", None)
@@ -91,6 +84,16 @@ class ShellRepositoryTest(RepositoryFixture):
                         os.environ["GH_REPO"] = inherited
                     self.assert_repository(prefix + "gh issue comment 1 --body-file body.md",
                                            expected or "example/other", role, exempt=(prefix, inherited) not in consent_required)
+            with self.subTest(phase="live Bash", prefix=prefix, inherited=inherited):
+                process = subprocess.run(bash_argv(self) + [prefix + observer],
+                                         env=child_environment(self.tmp, inherited), cwd=self.work,
+                                         capture_output=True, text=True, timeout=10)
+                if prefix == "env --unset=GH_REPO " and process.returncode:
+                    self.assertRegex(process.stderr, r"env:.*(?:unsetenv nset=GH_REPO|illegal option|unrecognized option)")
+                    self.assertEqual(process.stdout, "")
+                else:
+                    self.assertEqual(process.returncode, 0, process.stderr)
+                    self.assertEqual(json.loads(process.stdout), expected)
 
     def test_foreign_unexported_assignment_requires_consent_at_an_owned_origin(self):
         with mock.patch.object(outbound, "repo_of", return_value="example/owned"):

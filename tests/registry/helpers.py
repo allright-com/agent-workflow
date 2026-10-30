@@ -26,7 +26,7 @@ class RegistryTestCase(unittest.TestCase):
         self._saved = {key: os.environ.get(key) for key in ISOLATED}
         for key in ISOLATED:
             os.environ.pop(key, None)
-        self.tmp = Path(tempfile.mkdtemp(prefix="aw registry "))
+        self.tmp = Path(tempfile.mkdtemp(prefix="aw registry ")).resolve()
         os.environ["AW_STATE_DIR"] = str(self.tmp / "state")
         from agent_workflow.registry import store, view
         store._CACHE.clear()

@@ -9,6 +9,7 @@ import sys
 from unittest import mock
 
 from tests.plugin import test_repository_environment as environments
+from tests.plugin.shell_helpers import bash_argv, child_environment
 from agent_workflow.hooks.handlers import outbound
 
 
@@ -38,11 +39,8 @@ class RepositoryWritersTest(environments.RepositoryFixture):
     def observe(self, prefix, inherited, expected):
         child = shlex.join([sys.executable, "-B", "-I", "-c",
                             'import json,os; print(json.dumps(os.environ.get("GH_REPO")))'])
-        environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp)}
-        if inherited is not None:
-            environment["GH_REPO"] = inherited
-        process = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", prefix + child],
-                                 env=environment, cwd=self.work, text=True, capture_output=True, timeout=10)
+        process = subprocess.run(bash_argv(self) + [prefix + child], env=child_environment(self.tmp, inherited),
+                                 cwd=self.work, text=True, capture_output=True, timeout=10)
         self.assertEqual(process.returncode, 0, process.stderr)
         self.assertEqual(process.stderr, "")
         self.assertEqual(json.loads(process.stdout), expected)
@@ -56,12 +54,12 @@ class RepositoryWritersTest(environments.RepositoryFixture):
             for inherited in (None, "example/owned"):
                 for export in ("", "export GH_REPO; "):
                     with self.subTest(prefix=prefix, inherited=inherited, export=export):
-                        self.observe(prefix + export, inherited, "example/other" if inherited or export else None)
                         with mock.patch.dict(os.environ, {}, clear=False):
                             os.environ.pop("GH_REPO", None)
                             if inherited is not None:
                                 os.environ["GH_REPO"] = inherited
                             self.assert_unknown(prefix + export + self.gh)
+                        self.observe(prefix + export, inherited, "example/other" if inherited or export else None)
 
     def test_unknown_writers_are_refused_without_an_owned_exemption_too(self):
         with mock.patch.dict(os.environ, {"GH_REPO": "example/owned", "CLAUDE_PLUGIN_OPTION_OWN_REPOS": ""}):

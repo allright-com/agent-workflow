@@ -114,15 +114,17 @@ class DoctorRegressionTest(IsolatedTestCase):
             os.chdir(previous)
 
     def test_f12_project_and_local_settings_disable_hooks(self):
-        self.assertEqual(self.policy().state, doctor.SUPPORTED)
+        unrestricted = doctor.UNVERIFIED if doctor.sys.platform == "darwin" else doctor.SUPPORTED
+        self.assertEqual(self.policy().state, unrestricted)
         self.assertEqual(self.policy(project={"disableAllHooks": True}).state, doctor.UNSUPPORTED)
         self.assertEqual(self.policy(local={"disableAllHooks": True}).state, doctor.UNSUPPORTED)
 
     def test_f12_policy_uses_settings_precedence(self):
+        unrestricted = doctor.UNVERIFIED if doctor.sys.platform == "darwin" else doctor.SUPPORTED
         self.assertEqual(self.policy(user={"disableAllHooks": True}, local={"disableAllHooks": False}).state,
-                         doctor.SUPPORTED)
+                         unrestricted)
         self.assertEqual(self.policy(local={"disableAllHooks": True}, managed={"disableAllHooks": False}).state,
-                         doctor.SUPPORTED)
+                         unrestricted)
         self.assertEqual(self.policy(local={"disableAllHooks": False}, managed={"disableAllHooks": True}).state,
                          doctor.UNSUPPORTED)
 

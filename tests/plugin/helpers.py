@@ -41,7 +41,7 @@ class IsolatedTestCase(unittest.TestCase):
             os.environ.pop(key, None)
         for key in [key for key in os.environ if key.startswith("CLAUDE_PLUGIN_OPTION_")]:
             self._saved.setdefault(key, os.environ.pop(key))
-        self.tmp = Path(tempfile.mkdtemp(prefix="aw test "))
+        self.tmp = Path(tempfile.mkdtemp(prefix="aw test ")).resolve()
         os.environ["AW_STATE_DIR"] = str(self.tmp / "state")
         self._execvpe = os.execvpe
 

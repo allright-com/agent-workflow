@@ -9,6 +9,7 @@ import sys
 from unittest import mock
 
 from tests.plugin import test_repository_environment as environments
+from tests.plugin.shell_helpers import bash_argv, child_environment
 from agent_workflow.hooks.handlers import outbound
 
 
@@ -24,15 +25,6 @@ class RepositoryScopeTest(environments.RepositoryFixture):
     def assert_child(self, command, inherited, expected_value, expected_cwd=None, exempt=True):
         observer = shlex.join([sys.executable, "-B", "-I", "-c",
                                'import json, os; print(json.dumps([os.environ.get("GH_REPO"), os.getcwd()]))'])
-        environment = {"PATH": "/usr/bin:/bin", "HOME": str(self.tmp)}
-        if inherited is not None:
-            environment["GH_REPO"] = inherited
-        process = subprocess.run(["/bin/bash", "--noprofile", "--norc", "-c", command.replace("gh ", observer + " ")],
-                                 cwd=self.work, env=environment, capture_output=True, text=True, timeout=10)
-        self.assertEqual(process.returncode, 0, process.stderr)
-        self.assertEqual(process.stderr, "")
-        actual = json.loads(process.stdout)
-        self.assertEqual(actual, [expected_value, str(expected_cwd or self.work)])
         with mock.patch.dict(os.environ, {}, clear=False):
             os.environ.pop("GH_REPO", None)
             if inherited is not None:
@@ -41,6 +33,14 @@ class RepositoryScopeTest(environments.RepositoryFixture):
             for role in ("executor", "researcher", "manager"):
                 with self.subTest(command=command, inherited=inherited, role=role):
                     self.assert_repository(command, repository, role, exempt=exempt)
+        with self.subTest(phase="live Bash", command=command):
+            process = subprocess.run(bash_argv(self) + [command.replace("gh ", observer + " ")],
+                                     cwd=self.work, env=child_environment(self.tmp, inherited),
+                                     capture_output=True, text=True, timeout=10)
+            self.assertEqual(process.returncode, 0, process.stderr)
+            self.assertEqual(process.stderr, "")
+            actual = json.loads(process.stdout)
+            self.assertEqual(actual, [expected_value, str(expected_cwd or self.work)])
 
     def test_subshell_export_does_not_change_its_parent(self):
         self.assert_child("(export GH_REPO=example/owned); " + self.gh, "example/other", "example/other")
