@@ -211,7 +211,7 @@ agent-workflow task accept report-1 --evidence "Прочитано доруче�
 Якщо господар уже оновив сторінку предмета, запиши її в акт:
 
 ```sh
-agent-workflow task accept report-2 --evidence "Звірено всі критерії та редакцію сторінки" --updated current/report-checklist.md
+agent-workflow task accept report-2 --evidence "Звірено всі критерії та редакцію сторінки" --updated current/report-check-memo.md
 ```
 
 `--updated` перевіряє, що шапка сторінки має `kind: subject`, і записує в акт шлях і sha256; вмісту сторінки команда не

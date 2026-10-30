@@ -298,16 +298,16 @@ cat work/report-1/memo.md
 
 ## 6. Перенеси памʼятку на сторінку предмета й прийми роботу
 
-Створи сторінку предмета `current/report-checklist.md` — шапку й три пункти памʼятки, як нижче:
+Створи сторінку предмета `current/report-check-memo.md` — шапку й три пункти памʼятки, як нижче:
 
 <details>
-<summary>Сторінка предмета <code>current/report-checklist.md</code></summary>
+<summary>Сторінка предмета <code>current/report-check-memo.md</code></summary>
 
 ```markdown
 ---
 kind: subject
 format: 1
-id: report-checklist
+id: report-check-memo
 owner: team-lead
 status: active
 ---
@@ -330,7 +330,7 @@ status: active
 ```sh
 agent-workflow task accept report-1 \
   --evidence "Прочитано доручення й здачу; повторено критерії 1 і 2 з позитивним контролем; межа — лише памʼятка" \
-  --updated current/report-checklist.md
+  --updated current/report-check-memo.md
 ```
 
 ```text
@@ -353,18 +353,18 @@ agent-workflow topic status
 
 ```text
 reports/
-├── topic.md                 перша сторінка
+├── topic.md                  перша сторінка
 ├── current/
-│   └── report-checklist.md  прийнята памʼятка
+│   └── report-check-memo.md  прийнята памʼятка
 ├── records/
 │   └── report-1/
-│       ├── brief.md         доручення
-│       ├── delivery.md      здача
-│       ├── acceptance.md    акт приймання
-│       └── history/         рішення й старі редакції
+│       ├── brief.md          доручення
+│       ├── delivery.md       здача
+│       ├── acceptance.md     акт приймання
+│       └── history/          рішення й старі редакції
 ├── work/
-│   └── report-1/            тека виконавця
-└── input/                   чужі матеріали
+│   └── report-1/             тека виконавця
+└── input/                    чужі матеріали
 ```
 
 Щодня ці кроки робить менеджер: як це виглядає з людського боку — у [першій роботі](../../README.md#перша-робота), а що

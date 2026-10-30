@@ -1,7 +1,7 @@
 ---
 kind: subject
 format: 1
-id: report-checklist
+id: report-check-memo
 owner: topic-manager
 status: active
 ---
