@@ -103,12 +103,15 @@ def decide(ctx, target: Path) -> Optional[str]:
     topic = ctx.topic_root
     # Topic rules come first: a topic inside a temp directory must not turn the whole topic into scratch space.
     in_topic = topic is not None and within(target, topic)
-    if not in_topic and within_any(target, [Path(root) for root in paths.temp_roots()]):
+    touches_topic = topic is not None and within_resolved(target, topic)
+    if not touches_topic and within_any(target, [Path(root) for root in paths.temp_roots()]):
         return None
     if ctx.role == "manager":
+        if topic is not None and within_resolved(target, topic / "work"):
+            return "deny"
         if not in_topic:
             return "ask"
-        return "deny" if within(target, topic / "work") else None
+        return None
     allowed: List[Path] = []
     if ctx.workdir is not None:
         allowed.append(ctx.workdir)
@@ -447,8 +450,7 @@ def is_device(target: Path) -> bool:
 
 def within(target: Path, root: Path) -> bool:
     """Both the literal path and its symlink destination must stay within the boundary."""
-    real_target, real_root = real(target), real(root)
-    if real_target != real_root and real_root not in real_target.parents:
+    if not within_resolved(target, root):
         return False
     literal_target, literal_root = Path(os.path.abspath(target)), Path(os.path.abspath(root))
     if literal_target == literal_root or literal_root in literal_target.parents:
@@ -464,6 +466,11 @@ def within(target: Path, root: Path) -> bool:
 
 def within_any(target: Path, roots: Iterable[Path]) -> bool:
     return any(within(target, root) for root in roots)
+
+
+def within_resolved(target: Path, root: Path) -> bool:
+    target, root = real(target), real(root)
+    return target == root or root in target.parents
 
 
 def real(path: Path) -> Path:

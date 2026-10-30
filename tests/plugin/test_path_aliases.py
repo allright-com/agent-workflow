@@ -64,3 +64,25 @@ class PathAliasTest(IsolatedTestCase):
             for spelling in (self.topic, self.alias_topic):
                 self.assertEqual(write_scope.handle(edit(spelling / "shared.md", spelling),
                                                    coordinator.Context({}))["decision"], "deny")
+
+    def test_aliases_into_the_topic_cannot_claim_the_temporary_directory_exemption(self):
+        topic_link = self.tmp / "topic-shortcut"
+        topic_link.symlink_to(self.topic, target_is_directory=True)
+        work_link = self.tmp / "work-shortcut"
+        work_link.symlink_to(self.topic / "work", target_is_directory=True)
+        file_link = self.tmp / "shared-shortcut"
+        file_link.symlink_to(self.topic / "shared.md")
+        for role, target, expected in (
+                ("executor", topic_link / "shared.md", "deny"),
+                ("researcher", topic_link / "shared.md", "deny"),
+                ("executor", file_link, "deny"),
+                ("executor", work_link / "other-2/file.md", "deny"),
+                ("executor", work_link / "report-3/file.md", None),
+                ("manager", topic_link / "work/report-3/file.md", "deny"),
+                ("manager", work_link / "report-3/file.md", "deny"),
+                ("manager", topic_link / "shared.md", "ask")):
+            self.set_role(role, self.topic, "report-3")
+            for event in (edit(target, self.topic), bash("printf x > '" + str(target) + "'", self.topic)):
+                with self.subTest(role=role, target=target, tool=event["tool_name"]):
+                    answer = write_scope.handle(event, coordinator.Context({}))
+                    self.assertEqual(answer and answer["decision"], expected)
