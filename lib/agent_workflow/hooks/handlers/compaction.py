@@ -1,4 +1,4 @@
-"""Before compaction: what the summary must keep. After it: where the session's state lives on disk.
+"""Before compaction: summary instructions. After it: disk state and human words from the transcript.
 
 PreCompact text becomes instructions for the summary. SessionStart with source=compact returns the
 session state file from records/state/ when one names this session or this task.
@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import List, Optional
+
+from agent_workflow.compact_words import recovery_with_words, recent_words
 
 EVENTS = ("PreCompact", "SessionStart")
 ORDER = 80
@@ -31,18 +33,26 @@ def handle(event: dict, ctx) -> Optional[dict]:
         return {"context": SUMMARY + "\n" + identity(ctx)}
     if event.get("source") != "compact":
         return None
+    text = recovery_context(ctx)
+    words = recent_words(event.get("transcript_path"), int(ctx.config["compact_human_messages"]))
+    if words:
+        text = recovery_with_words(text, words, ctx.context_remaining_chars)
+    return {"context": text}
+
+
+def recovery_context(ctx) -> str:
     found = state_file(ctx)
     text = ("Контекст стиснуто. Перш ніж змінювати файл, згаданий у підсумку, прочитай його з диска; "
             "рішення людини звір із записами теми.")
     if found is None:
-        return {"context": text + " Файла стану цієї сесії в records/state/ не знайдено."}
+        return text + " Файла стану цієї сесії в records/state/ не знайдено."
     try:
         body = found.read_text(encoding="utf-8", errors="replace")
     except OSError:
-        return {"context": text + f" Файл стану {found} не прочитано — відкрий його сам."}
+        return text + f" Файл стану {found} не прочитано — відкрий його сам."
     if len(body) > STATE_LIMIT:
         body = body[:STATE_LIMIT].rstrip() + f"\n… далі у файлі {found}"
-    return {"context": f"{text}\nФайл стану сесії {found}, як він є на диску зараз:\n{body}"}
+    return f"{text}\nФайл стану сесії {found}, як він є на диску зараз:\n{body}"
 
 
 def identity(ctx) -> str:

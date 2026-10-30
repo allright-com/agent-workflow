@@ -55,6 +55,7 @@ class Context:
         self.state_dir = paths.state_dir()
         self.config_problems: List[str] = []
         self.config = plugin_config.load(env, self.config_problems)
+        self.context_remaining_chars = int(self.config["context_cap_chars"])
         self.event_name = event_name or (event.get("hook_event_name") if isinstance(event.get("hook_event_name"), str)
                                          else None)
         self.subagent_admission: Optional[Callable[[], Optional[dict]]] = None
@@ -107,6 +108,9 @@ def run_handlers(event_name: str, event: dict, ctx: Context, modules: Sequence[o
         name = module_name(module)
         started = time.perf_counter()
         try:
+            previous, _ = join_contexts(results, int(ctx.config["context_cap_chars"]))
+            ctx.context_remaining_chars = max(
+                0, int(ctx.config["context_cap_chars"]) - len(previous) - (2 if previous else 0))
             answer = module.handle(event, ctx)
         except Exception as error:  # a handler bug must not take the session down
             answer = None

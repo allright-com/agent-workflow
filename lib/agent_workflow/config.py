@@ -10,6 +10,7 @@ DEFAULTS: Dict[str, object] = {
     "turn_time_limit_min": 0,
     "save_pastes": False,
     "paste_min_chars": 3000,
+    "compact_human_messages": 5,
     "context_cap_chars": 6000,
     "own_repos": [],
 }
@@ -17,6 +18,7 @@ BOUNDS = {
     "subagent_limit": (0, 100),
     "turn_time_limit_min": (0, 240),
     "paste_min_chars": (200, 1_000_000),
+    "compact_human_messages": (0, 20),
     "context_cap_chars": (500, 10_000),
 }
 ENV_PREFIX = "CLAUDE_PLUGIN_OPTION_"
