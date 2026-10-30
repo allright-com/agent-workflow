@@ -1,0 +1,35 @@
+{
+  "description": "Every event goes to one coordinator; boundaries on PreToolUse fail closed.",
+  "hooks": {
+    "SessionStart": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "SessionStart"], "timeout": 10}]}
+    ],
+    "UserPromptSubmit": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "UserPromptSubmit"], "timeout": 10}]}
+    ],
+    "PreToolUse": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "PreToolUse"], "timeout": 10, "onFailure": "block"}]}
+    ],
+    "PostToolUse": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "PostToolUse"], "timeout": 10}]}
+    ],
+    "PostToolUseFailure": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "PostToolUseFailure"], "timeout": 10}]}
+    ],
+    "Notification": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "Notification"], "timeout": 10}]}
+    ],
+    "Stop": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "Stop"], "timeout": 10}]}
+    ],
+    "StopFailure": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "StopFailure"], "timeout": 10}]}
+    ],
+    "PreCompact": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "PreCompact"], "timeout": 10}]}
+    ],
+    "SessionEnd": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "SessionEnd"], "timeout": 10}]}
+    ]
+  }
+}

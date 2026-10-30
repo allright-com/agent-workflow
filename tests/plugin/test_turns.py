@@ -1,0 +1,374 @@
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+from tests.plugin.helpers import IsolatedTestCase, fake_handler
+from tests.plugin.test_transcript import final, launch, notification, result, taskstop, user_prompt
+
+from agent_workflow.hooks import coordinator
+from agent_workflow.hooks.handlers import answer_first, compaction, pastes, promise, role_context, subagents
+
+
+def note_text(task_id, tool_use_id):
+    return notification(task_id, tool_use_id, "p-next")["message"]["content"]
+
+
+def ctx_for(event_name, event=None):
+    return coordinator.Context(event or {}, event_name=event_name)
+
+
+class PromiseTest(IsolatedTestCase):
+    def test_f07_stopped_wait_cannot_justify_a_promise_but_failed_stop_can(self):
+        path = self.tmp / "stopped.jsonl"
+        entries = [user_prompt("Підготуй звіт", "human"), launch("wait", "aw wait --children", ""),
+                   result("wait", "task-wait", "human")]
+        event = {"last_assistant_message": "Зараз перевірю логи.", "transcript_path": str(path),
+                 "background_tasks": [], "session_crons": []}
+        path.write_text("\n".join(json.dumps(e) for e in entries + taskstop("task-wait", error=True)), encoding="utf-8")
+        self.assertIsNone(promise.handle(event, ctx_for("Stop", event)))
+        path.write_text("\n".join(json.dumps(e) for e in entries + taskstop("task-wait")), encoding="utf-8")
+        self.assertEqual(promise.handle(event, ctx_for("Stop", event))["decision"], "block")
+
+    def setUp(self):
+        super().setUp()
+        self.set_role("manager", self.make_topic())
+
+    def stop(self, text, tasks=None, crons=None, active=False):
+        event = {"hook_event_name": "Stop", "last_assistant_message": text, "stop_hook_active": active,
+                 "background_tasks": tasks if tasks is not None else [], "session_crons": crons or []}
+        return promise.handle(event, ctx_for("Stop", event))
+
+    def test_promises_are_caught(self):
+        for text in ("Зробив перший крок.\n\nЗараз перевірю логи.", "Далі напишу тести й закомічу.",
+                     "Беруся читати здачі.", "Наступним кроком оновлю документ.", "I'll check the logs next.",
+                     "Let me run the tests now.", "Готово з частиною. Будемо переписувати решту.",
+                     "Результат: тести зелені. Займуся документацією."):
+            self.assertEqual(self.stop(text)["decision"], "block", text)
+
+    def test_reports_questions_and_conditions_pass(self):
+        for text in ("Перевірив логи: помилок немає.", "Зробити зараз чи після обіду?",
+                     "Якщо скажеш, перепишу документ.", "Чекаю на твоє рішення щодо назви.",
+                     "Перевіряю: тести зелені, 52 OK.", "Готово.", "```\nзараз перевірю\n```\nГотово.",
+                     "> Перевірю пізніше\n\nЦе цитата з листа.", "Let me know if you want the long version.",
+                     "I'll start the second one only after its completion notification arrives."):
+            self.assertIsNone(self.stop(text), text)
+
+    def test_background_task_or_cron_allows_the_promise(self):
+        running = [{"id": "b1", "type": "shell", "status": "running", "command": "sleep 60"}]
+        self.assertIsNone(self.stop("Зараз перевірю логи.", tasks=running))
+        self.assertIsNone(self.stop("Зараз перевірю логи.", crons=[{"id": "c1"}]))
+        self.assertEqual(self.stop("Зараз перевірю логи.", tasks=[{"status": "completed"}])["decision"], "block")
+
+    def test_respects_stop_hook_active_and_no_role(self):
+        self.assertIsNone(self.stop("Зараз перевірю логи.", active=True))
+        os.environ.pop("AW_ROLE")
+        self.assertIsNone(self.stop("Зараз перевірю логи."))
+
+    def test_transcript_is_the_fallback_view(self):
+        path = self.tmp / "t.jsonl"
+        entries = [user_prompt("зроби", "p1"), launch("toolu_1", "sleep 9", "x"), result("toolu_1", "b1", "p1"),
+                   final("Зараз перевірю логи.")]
+        path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+        event = {"last_assistant_message": "Зараз перевірю логи.", "transcript_path": str(path)}
+        self.assertIsNone(promise.handle(event, ctx_for("Stop", event)))
+
+    def test_finished_task_with_queued_notification_still_wakes(self):
+        path = self.tmp / "t.jsonl"
+        entries = [user_prompt("зроби", "p1"), launch("toolu_1", "sleep 1", "x"), result("toolu_1", "b1", "p1"),
+                   final("Зараз перевірю логи.")]
+        path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+        event = {"last_assistant_message": "Зараз перевірю логи.", "transcript_path": str(path),
+                 "background_tasks": [], "session_crons": []}
+        self.assertIsNone(promise.handle(event, ctx_for("Stop", event)))
+        entries.append(notification("b1", "toolu_1", "p2"))
+        path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+        self.assertEqual(promise.handle(event, ctx_for("Stop", event))["decision"], "block")
+
+
+class AnswerFirstTest(IsolatedTestCase):
+    def test_f09_human_result_wins_over_service_in_both_notification_orders(self):
+        entries = [user_prompt("Підготуй звіт", "human"), launch("service", "sleep 1", "service"),
+                   result("service", "one", "human"), launch("wait", "aw wait --children", "aw-followup:result"),
+                   result("wait", "two", "human")]
+        self.write(entries)
+        notes = [notification("one", "service", "note")["message"]["content"],
+                 notification("two", "wait", "note")["message"]["content"]]
+        state = {"turns": {"human": {"kind": "human", "at": time.time()}}}
+        for ordered in (notes, list(reversed(notes))):
+            self.assertEqual(answer_first.classify_notification("\n".join(ordered), str(self.path), state)[0], "result")
+
+    def setUp(self):
+        super().setUp()
+        self.set_role("manager", self.make_topic())
+        self.path = self.tmp / "t.jsonl"
+
+    def write(self, entries):
+        self.path.write_text("\n".join(json.dumps(e) for e in entries) + "\n", encoding="utf-8")
+
+    def prompt(self, text, prompt_id):
+        event = {"hook_event_name": "UserPromptSubmit", "prompt": text, "prompt_id": prompt_id,
+                 "transcript_path": str(self.path), "session_id": "11111111-1111-4111-8111-111111111111"}
+        return answer_first.handle(event, ctx_for("UserPromptSubmit", event))
+
+    def test_wait_launched_in_human_turn_continues_the_request(self):
+        self.assertIsNone(self.prompt("Підготуй звіт", "p1"))
+        entries = [user_prompt("Підготуй звіт", "p1"), launch("toolu_1", "agent-workflow wait --children", "чекаю"),
+                   result("toolu_1", "b1", "p1"), final("Запустив, чекаю.")]
+        self.write(entries)
+        note = notification("b1", "toolu_1", "p2")["message"]["content"]
+        self.assertIn("повний результат", self.prompt(note, "p2")["context"])
+
+    def test_marker_in_description_continues_and_chains(self):
+        self.prompt("Підготуй звіт", "p1")
+        entries = [user_prompt("Підготуй звіт", "p1"), launch("toolu_1", "sleep 1", "aw-followup:result"),
+                   result("toolu_1", "b1", "p1"), final("Відповів, доробляю.")]
+        self.write(entries)
+        self.assertIn("повний результат", self.prompt(note_text("b1", "toolu_1"), "p2")["context"])
+        entries += [notification("b1", "toolu_1", "p2"), launch("toolu_2", "aw wait --task report-3", "ще чекаю"),
+                    result("toolu_2", "b2", "p2"), final("Ще чекаю.")]
+        self.write(entries)
+        self.assertIn("повний результат", self.prompt(note_text("b2", "toolu_2"), "p3")["context"])
+
+    def test_other_background_work_is_service(self):
+        self.prompt("Підготуй звіт", "p1")
+        entries = [user_prompt("Підготуй звіт", "p1"), launch("toolu_1", "npm run build", "build"),
+                   result("toolu_1", "b1", "p1"), final("Відповідь.")]
+        self.write(entries)
+        self.assertIn("Службове", self.prompt(note_text("b1", "toolu_1"), "p2")["context"])
+
+    def test_marker_launched_in_service_turn_stays_service(self):
+        entries = [notification("b0", "toolu_0", "p0"), launch("toolu_1", "sleep 1", "aw-followup:result"),
+                   result("toolu_1", "b1", "p0"), final("Записав.")]
+        self.prompt(entries[0]["message"]["content"], "p0")
+        self.write(entries)
+        self.assertIn("Службове", self.prompt(note_text("b1", "toolu_1"), "p2")["context"])
+
+    def test_launch_outside_transcript_trusts_only_the_marker(self):
+        self.write([])
+        marked = ("<task-notification>\n<task-id>b7</task-id>\n<tool-use-id>toolu_7</tool-use-id>\n"
+                  "<status>completed</status>\n<summary>Background command \"aw-followup:result\" completed "
+                  "(exit code 0)</summary>\n</task-notification>")
+        self.assertIn("повний результат", self.prompt(marked, "p9")["context"])
+
+    def test_time_limit_is_off_by_default_and_spares_background_wait(self):
+        self.prompt("Підготуй звіт", "p1")
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {},
+                 "session_id": "11111111-1111-4111-8111-111111111111"}
+        self.assertIsNone(answer_first.handle(event, ctx_for("PreToolUse", event)))
+        os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "1"
+        state = answer_first.state_file(ctx_for("PreToolUse", event))
+        data = json.loads(state.read_text(encoding="utf-8"))
+        data["turns"]["p1"]["at"] = time.time() - 120
+        state.write_text(json.dumps(data), encoding="utf-8")
+        self.assertEqual(answer_first.handle(event, ctx_for("PreToolUse", event))["decision"], "deny")
+        background = dict(event, tool_name="Bash",
+                          tool_input={"command": "aw wait --children", "run_in_background": True})
+        self.assertIsNone(answer_first.handle(background, ctx_for("PreToolUse", background)))
+
+
+class SubagentTest(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.set_role("executor", self.make_topic(task="report-3"), "report-3")
+
+    def call(self, tool_use_id, **tool_input):
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Agent", "tool_use_id": tool_use_id,
+                 "tool_input": dict({"prompt": "Знайди файл"}, **tool_input),
+                 "session_id": "11111111-1111-4111-8111-111111111111"}
+        output = io.StringIO()
+        coordinator.main(["coordinator.py", "PreToolUse"], stdin=io.StringIO(json.dumps(event)), stdout=output,
+                         discover_handlers=lambda: ([subagents], []))
+        answer = json.loads(output.getvalue()) if output.getvalue() else {}
+        decision = answer.get("hookSpecificOutput", {})
+        if decision.get("permissionDecision") == "deny":
+            return {"decision": "deny", "reason": decision["permissionDecisionReason"]}
+        return None
+
+    def test_limit_counts_distinct_calls(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SUBAGENT_LIMIT"] = "2"
+        self.assertIsNone(self.call("t1"))
+        self.assertIsNone(self.call("t1"))
+        self.assertIsNone(self.call("t2"))
+        self.assertEqual(self.call("t3")["decision"], "deny")
+        self.assertIsNone(self.call("t2"))
+
+    def test_expensive_model_needs_a_reason(self):
+        self.assertEqual(self.call("t1", model="opus")["decision"], "deny")
+        self.assertEqual(self.call("t2", subagent_type="fork")["decision"], "deny")
+        reasoned = "Знайди\nПричина моделі: потрібна довга логіка доведення"
+        self.assertIsNone(self.call("t3", model="opus", prompt=reasoned))
+        self.assertIsNone(self.call("t4", model="sonnet"))
+
+    def test_zero_limit_denies_everything(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SUBAGENT_LIMIT"] = "0"
+        self.assertEqual(self.call("t1")["decision"], "deny")
+
+
+class SubagentDecisionTest(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.set_role("executor", self.make_topic(task="report-3"), "report-3")
+        os.environ["CLAUDE_PLUGIN_OPTION_SUBAGENT_LIMIT"] = "1"
+        self.session = "final-quota-session"
+
+    def calls(self, session=None):
+        digest = hashlib.sha256((session or self.session).encode("utf-8")).hexdigest()[:32]
+        path = Path(os.environ["AW_STATE_DIR"]) / "subagents" / (digest + ".json")
+        return json.loads(path.read_text())["calls"] if path.exists() else []
+
+    def decide(self, call, modules=None, failures=(), session=None):
+        event = {"tool_name": "Agent", "tool_use_id": call, "session_id": session or self.session,
+                 "tool_input": {"subagent_type": "general-purpose", "model": "sonnet", "prompt": "Inspect data."}}
+        stream = io.StringIO()
+        try:
+            code = coordinator.main(["coordinator.py", "PreToolUse"], stdin=io.StringIO(json.dumps(event)),
+                                    stdout=stream, discover_handlers=lambda: (modules or [subagents], failures))
+        except Exception as error:
+            code = coordinator.fail_closed(["coordinator.py", "PreToolUse"], error, stream)
+        self.assertEqual(code, 0)
+        output = json.loads(stream.getvalue()) if stream.getvalue() else {}
+        return output.get("hookSpecificOutput", {}).get("permissionDecision", "pass")
+
+    def test_f5_time_denial_does_not_spend_quota_after_human_continuation(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "1"
+        event = {"session_id": self.session, "prompt_id": "human", "prompt": "Inspect data."}
+        ctx = ctx_for("UserPromptSubmit", event)
+        answer_first.handle(event, ctx)
+        state = answer_first.load(ctx)
+        state["turns"]["human"]["at"] = time.time() - 120
+        answer_first.save(ctx, state)
+        self.assertEqual(self.decide("refused", [subagents, answer_first]), "deny")
+        self.assertEqual(self.calls(), [])
+        answer_first.handle(dict(event, prompt_id="continue"), ctx)
+        self.assertEqual(self.decide("allowed", [subagents, answer_first]), "pass")
+        self.assertEqual(self.calls(), ["allowed"])
+        self.assertEqual(self.decide("refused", [subagents, answer_first]), "deny")
+        self.assertEqual(self.decide("allowed", [subagents, answer_first]), "pass")
+        self.assertEqual(self.calls(), ["allowed"])
+
+    def test_f5_later_denial_ask_or_guard_failure_does_not_spend_quota(self):
+        for mode in ("deny", "ask", "exception", "import"):
+            with self.subTest(mode=mode):
+                session = "quota-" + mode
+                late = fake_handler("late", ("PreToolUse",), order=1000, kind="guard",
+                                    answer={"decision": mode, "reason": "Synthetic decision."},
+                                    error=RuntimeError("synthetic failure") if mode == "exception" else None)
+                failures = [("missing", "guard", "synthetic import failure")] if mode == "import" else []
+                denied = self.decide("not-admitted", [subagents, late], failures, session)
+                self.assertEqual(denied, "ask" if mode == "ask" else "deny")
+                self.assertEqual(self.calls(session), [])
+                self.assertEqual(self.decide("admitted", session=session), "pass")
+                self.assertEqual(self.calls(session), ["admitted"])
+
+    def test_f5_coordinator_failure_before_the_final_answer_does_not_spend_quota(self):
+        malformed = fake_handler("malformed", ("PreToolUse",), answer={"context": 42})
+        self.assertEqual(self.decide("refused", [subagents, malformed]), "deny")
+        self.assertEqual(self.calls(), [])
+        self.assertEqual(self.decide("admitted"), "pass")
+        self.assertEqual(self.calls(), ["admitted"])
+
+    def test_f5_concurrent_final_decisions_allow_exactly_five_calls(self):
+        env = dict(os.environ, CLAUDE_PLUGIN_OPTION_SUBAGENT_LIMIT="5", PYTHONDONTWRITEBYTECODE="1")
+        root = Path(__file__).resolve().parents[2]
+
+        def invoke(index):
+            event = {"hook_event_name": "PreToolUse", "session_id": self.session, "tool_name": "Agent",
+                     "tool_use_id": "parallel-" + str(index), "tool_input": {
+                         "subagent_type": "general-purpose", "model": "sonnet", "prompt": "Inspect data."}}
+            child = subprocess.run([sys.executable, "-B", "-I", str(root / "lib/agent_workflow/hooks/coordinator.py"),
+                                    "PreToolUse"], input=json.dumps(event), text=True, capture_output=True,
+                                   env=env, timeout=15)
+            self.assertEqual((child.returncode, child.stderr), (0, ""))
+            output = json.loads(child.stdout) if child.stdout.strip() else {}
+            return output.get("hookSpecificOutput", {}).get("permissionDecision", "pass")
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            decisions = list(pool.map(invoke, range(12)))
+        self.assertEqual((decisions.count("pass"), decisions.count("deny")), (5, 7))
+        self.assertEqual(len(set(self.calls())), 5)
+
+
+class CompactionTest(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.topic = self.make_topic(task="report-3")
+        self.set_role("executor", self.topic, "report-3", session="22222222-2222-4222-8222-222222222222")
+
+    def test_precompact_instruction_names_role(self):
+        context = compaction.handle({}, ctx_for("PreCompact"))["context"]
+        self.assertIn("дослівно", context)
+        self.assertIn("перевірити на диску", context)
+        self.assertIn("робота report-3", context)
+
+    def test_state_file_returns_after_compact(self):
+        state = self.topic / "records" / "state" / "notes.md"
+        state.parent.mkdir(parents=True)
+        state.write_text("Сесія 22222222: наступний крок — перевірити C2.\n", encoding="utf-8")
+        event = {"source": "compact", "session_id": "22222222-2222-4222-8222-222222222222"}
+        context = compaction.handle(event, ctx_for("SessionStart", event))["context"]
+        self.assertIn("наступний крок — перевірити C2", context)
+
+    def test_missing_state_file_is_named(self):
+        event = {"source": "compact"}
+        self.assertIn("не знайдено", compaction.handle(event, ctx_for("SessionStart", event))["context"])
+        self.assertIsNone(compaction.handle({"source": "startup"}, ctx_for("SessionStart")))
+
+
+class PastesTest(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.topic = self.make_topic()
+        self.set_role("manager", self.topic)
+
+    def submit(self, text):
+        event = {"prompt": text}
+        return pastes.handle(event, ctx_for("UserPromptSubmit", event))
+
+    def test_off_by_default(self):
+        self.assertIsNone(self.submit("я" * 5000))
+        self.assertFalse((self.topic / "input").exists())
+
+    def test_saved_once_with_owner_only_access(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        os.environ["CLAUDE_PLUGIN_OPTION_PASTE_MIN_CHARS"] = "500"
+        self.assertIsNone(self.submit("коротко"))
+        first = self.submit("рядок вставки\n" * 100)
+        second = self.submit("рядок вставки\n" * 100)
+        self.assertEqual(first, second)
+        files = list((self.topic / "input" / "pastes").glob("*.md"))
+        self.assertEqual(len(files), 1)
+        self.assertEqual(files[0].stat().st_mode & 0o777, 0o600)
+        self.assertEqual(files[0].read_text(encoding="utf-8"), "рядок вставки\n" * 100)
+        self.assertIsNone(self.submit("<task-notification>" + "x" * 900))
+
+
+class RoleContextTest(IsolatedTestCase):
+    def test_role_session_learns_task_paths(self):
+        topic = self.make_topic(task="report-3")
+        self.set_role("executor", topic, "report-3")
+        context = role_context.handle({"source": "startup"}, ctx_for("SessionStart"))["context"]
+        self.assertIn("виконавець", context)
+        self.assertIn(str(topic / "records" / "report-3" / "brief.md"), context)
+        self.assertIn("method.md", context)
+
+    def test_no_role_hint_only_inside_a_topic(self):
+        topic = self.make_topic()
+        hint = role_context.handle({"source": "startup", "cwd": str(topic)}, ctx_for("SessionStart"))
+        self.assertIn("без ролі", hint["context"])
+        self.assertIsNone(role_context.handle({"source": "startup", "cwd": str(self.tmp)}, ctx_for("SessionStart")))
+        self.assertIsNone(role_context.handle({"source": "resume", "cwd": str(topic)}, ctx_for("SessionStart")))
+
+
+class WordsTest(IsolatedTestCase):
+    def test_plural_agreement(self):
+        from agent_workflow.words import plural
+        forms = ("підагент", "підагенти", "підагентів")
+        self.assertEqual([plural(n, *forms) for n in (1, 2, 5, 11, 21, 22, 112)],
+                         ["1 підагент", "2 підагенти", "5 підагентів", "11 підагентів", "21 підагент", "22 підагенти",
+                          "112 підагентів"])

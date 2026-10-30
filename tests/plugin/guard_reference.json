@@ -1,0 +1,3989 @@
+{
+  "reference": {
+    "write_boundary": "policy-v1",
+    "outbound_consent": "policy-v1"
+  },
+  "normalizations": [
+    "The manager asks for consent to reviewed file text; the reference refuses until consent.",
+    "env -Clink touch ../target leaves the plugin workdir but not the reference's protected repositories.",
+    "Git writes in an executor workdir follow the plugin's manager boundary, including git push."
+  ],
+  "safe": [
+    {
+      "name": "case-001",
+      "role": "executor",
+      "command": "python3 -m unittest discover -s tests -t . -v",
+      "expected": "pass"
+    },
+    {
+      "name": "case-001",
+      "role": "researcher",
+      "command": "python3 -m unittest discover -s tests -t . -v",
+      "expected": "pass"
+    },
+    {
+      "name": "case-002",
+      "role": "executor",
+      "command": "python -m pytest -q",
+      "expected": "pass"
+    },
+    {
+      "name": "case-002",
+      "role": "researcher",
+      "command": "python -m pytest -q",
+      "expected": "pass"
+    },
+    {
+      "name": "case-003",
+      "role": "executor",
+      "command": "pytest -q",
+      "expected": "pass"
+    },
+    {
+      "name": "case-003",
+      "role": "researcher",
+      "command": "pytest -q",
+      "expected": "pass"
+    },
+    {
+      "name": "case-004",
+      "role": "executor",
+      "command": "npm test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-004",
+      "role": "researcher",
+      "command": "npm test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-005",
+      "role": "executor",
+      "command": "npm --loglevel error test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-005",
+      "role": "researcher",
+      "command": "npm --loglevel error test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-006",
+      "role": "executor",
+      "command": "npm -s test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-006",
+      "role": "researcher",
+      "command": "npm -s test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-007",
+      "role": "executor",
+      "command": "npm run test -- --runInBand",
+      "expected": "pass"
+    },
+    {
+      "name": "case-007",
+      "role": "researcher",
+      "command": "npm run test -- --runInBand",
+      "expected": "pass"
+    },
+    {
+      "name": "case-008",
+      "role": "executor",
+      "command": "pnpm test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-008",
+      "role": "researcher",
+      "command": "pnpm test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-009",
+      "role": "executor",
+      "command": "yarn test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-009",
+      "role": "researcher",
+      "command": "yarn test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-010",
+      "role": "executor",
+      "command": "cargo test --offline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-010",
+      "role": "researcher",
+      "command": "cargo test --offline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-011",
+      "role": "executor",
+      "command": "go test ./...",
+      "expected": "pass"
+    },
+    {
+      "name": "case-011",
+      "role": "researcher",
+      "command": "go test ./...",
+      "expected": "pass"
+    },
+    {
+      "name": "case-012",
+      "role": "executor",
+      "command": "dotnet test --no-restore",
+      "expected": "pass"
+    },
+    {
+      "name": "case-012",
+      "role": "researcher",
+      "command": "dotnet test --no-restore",
+      "expected": "pass"
+    },
+    {
+      "name": "case-013",
+      "role": "executor",
+      "command": "npm run build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-013",
+      "role": "researcher",
+      "command": "npm run build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-014",
+      "role": "executor",
+      "command": "pnpm build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-014",
+      "role": "researcher",
+      "command": "pnpm build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-015",
+      "role": "executor",
+      "command": "yarn build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-015",
+      "role": "researcher",
+      "command": "yarn build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-016",
+      "role": "executor",
+      "command": "cargo build --offline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-016",
+      "role": "researcher",
+      "command": "cargo build --offline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-017",
+      "role": "executor",
+      "command": "make all",
+      "expected": "pass"
+    },
+    {
+      "name": "case-017",
+      "role": "researcher",
+      "command": "make all",
+      "expected": "pass"
+    },
+    {
+      "name": "case-018",
+      "role": "executor",
+      "command": "cmake --build build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-018",
+      "role": "researcher",
+      "command": "cmake --build build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-019",
+      "role": "executor",
+      "command": "ninja -C build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-019",
+      "role": "researcher",
+      "command": "ninja -C build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-020",
+      "role": "executor",
+      "command": "go build ./...",
+      "expected": "pass"
+    },
+    {
+      "name": "case-020",
+      "role": "researcher",
+      "command": "go build ./...",
+      "expected": "pass"
+    },
+    {
+      "name": "case-021",
+      "role": "executor",
+      "command": "dotnet build --no-restore",
+      "expected": "pass"
+    },
+    {
+      "name": "case-021",
+      "role": "researcher",
+      "command": "dotnet build --no-restore",
+      "expected": "pass"
+    },
+    {
+      "name": "case-022",
+      "role": "executor",
+      "command": "./gradlew build --offline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-022",
+      "role": "researcher",
+      "command": "./gradlew build --offline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-023",
+      "role": "executor",
+      "command": "mvn -o package",
+      "expected": "pass"
+    },
+    {
+      "name": "case-023",
+      "role": "researcher",
+      "command": "mvn -o package",
+      "expected": "pass"
+    },
+    {
+      "name": "case-024",
+      "role": "executor",
+      "command": "uv run python -m compileall src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-024",
+      "role": "researcher",
+      "command": "uv run python -m compileall src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-025",
+      "role": "executor",
+      "command": "git status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-025",
+      "role": "researcher",
+      "command": "git status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-026",
+      "role": "executor",
+      "command": "git diff --stat",
+      "expected": "pass"
+    },
+    {
+      "name": "case-026",
+      "role": "researcher",
+      "command": "git diff --stat",
+      "expected": "pass"
+    },
+    {
+      "name": "case-027",
+      "role": "executor",
+      "command": "git diff --cached",
+      "expected": "pass"
+    },
+    {
+      "name": "case-027",
+      "role": "researcher",
+      "command": "git diff --cached",
+      "expected": "pass"
+    },
+    {
+      "name": "case-028",
+      "role": "executor",
+      "command": "git log -5 --oneline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-028",
+      "role": "researcher",
+      "command": "git log -5 --oneline",
+      "expected": "pass"
+    },
+    {
+      "name": "case-029",
+      "role": "executor",
+      "command": "git show --stat HEAD",
+      "expected": "pass"
+    },
+    {
+      "name": "case-029",
+      "role": "researcher",
+      "command": "git show --stat HEAD",
+      "expected": "pass"
+    },
+    {
+      "name": "case-030",
+      "role": "executor",
+      "command": "git ls-files",
+      "expected": "pass"
+    },
+    {
+      "name": "case-030",
+      "role": "researcher",
+      "command": "git ls-files",
+      "expected": "pass"
+    },
+    {
+      "name": "case-031",
+      "role": "executor",
+      "command": "git branch --show-current",
+      "expected": "pass"
+    },
+    {
+      "name": "case-031",
+      "role": "researcher",
+      "command": "git branch --show-current",
+      "expected": "pass"
+    },
+    {
+      "name": "case-032",
+      "role": "executor",
+      "command": "git -C . status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-032",
+      "role": "researcher",
+      "command": "git -C . status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-033",
+      "role": "executor",
+      "command": "GIT_OPTIONAL_LOCKS=0 git status --porcelain",
+      "expected": "pass"
+    },
+    {
+      "name": "case-033",
+      "role": "researcher",
+      "command": "GIT_OPTIONAL_LOCKS=0 git status --porcelain",
+      "expected": "pass"
+    },
+    {
+      "name": "case-034",
+      "role": "executor",
+      "command": "git -c color.ui=false status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-034",
+      "role": "researcher",
+      "command": "git -c color.ui=false status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-035",
+      "role": "executor",
+      "command": "pwd",
+      "expected": "pass"
+    },
+    {
+      "name": "case-035",
+      "role": "researcher",
+      "command": "pwd",
+      "expected": "pass"
+    },
+    {
+      "name": "case-036",
+      "role": "executor",
+      "command": "ls -la",
+      "expected": "pass"
+    },
+    {
+      "name": "case-036",
+      "role": "researcher",
+      "command": "ls -la",
+      "expected": "pass"
+    },
+    {
+      "name": "case-037",
+      "role": "executor",
+      "command": "cat README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-037",
+      "role": "researcher",
+      "command": "cat README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-038",
+      "role": "executor",
+      "command": "head -n 5 README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-038",
+      "role": "researcher",
+      "command": "head -n 5 README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-039",
+      "role": "executor",
+      "command": "tail -n 5 README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-039",
+      "role": "researcher",
+      "command": "tail -n 5 README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-040",
+      "role": "executor",
+      "command": "rg -n '^def ' src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-040",
+      "role": "researcher",
+      "command": "rg -n '^def ' src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-041",
+      "role": "executor",
+      "command": "grep -n name README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-041",
+      "role": "researcher",
+      "command": "grep -n name README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-042",
+      "role": "executor",
+      "command": "sed -n '1,20p' README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-042",
+      "role": "researcher",
+      "command": "sed -n '1,20p' README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-043",
+      "role": "executor",
+      "command": "awk 'NR<=20 {print}' README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-043",
+      "role": "researcher",
+      "command": "awk 'NR<=20 {print}' README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-044",
+      "role": "executor",
+      "command": "jq '.name' package.json",
+      "expected": "pass"
+    },
+    {
+      "name": "case-044",
+      "role": "researcher",
+      "command": "jq '.name' package.json",
+      "expected": "pass"
+    },
+    {
+      "name": "case-045",
+      "role": "executor",
+      "command": "find . -name '*.py' -print",
+      "expected": "pass"
+    },
+    {
+      "name": "case-045",
+      "role": "researcher",
+      "command": "find . -name '*.py' -print",
+      "expected": "pass"
+    },
+    {
+      "name": "case-046",
+      "role": "executor",
+      "command": "wc -l README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-046",
+      "role": "researcher",
+      "command": "wc -l README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-047",
+      "role": "executor",
+      "command": "sort README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-047",
+      "role": "researcher",
+      "command": "sort README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-048",
+      "role": "executor",
+      "command": "file README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-048",
+      "role": "researcher",
+      "command": "file README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-049",
+      "role": "executor",
+      "command": "npm run lint",
+      "expected": "pass"
+    },
+    {
+      "name": "case-049",
+      "role": "researcher",
+      "command": "npm run lint",
+      "expected": "pass"
+    },
+    {
+      "name": "case-050",
+      "role": "executor",
+      "command": "npx --no-install eslint src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-050",
+      "role": "researcher",
+      "command": "npx --no-install eslint src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-051",
+      "role": "executor",
+      "command": "ruff check .",
+      "expected": "pass"
+    },
+    {
+      "name": "case-051",
+      "role": "researcher",
+      "command": "ruff check .",
+      "expected": "pass"
+    },
+    {
+      "name": "case-052",
+      "role": "executor",
+      "command": "mypy src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-052",
+      "role": "researcher",
+      "command": "mypy src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-053",
+      "role": "executor",
+      "command": "python3 -m compileall -q src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-053",
+      "role": "researcher",
+      "command": "python3 -m compileall -q src",
+      "expected": "pass"
+    },
+    {
+      "name": "case-054",
+      "role": "executor",
+      "command": "tsc --noEmit",
+      "expected": "pass"
+    },
+    {
+      "name": "case-054",
+      "role": "researcher",
+      "command": "tsc --noEmit",
+      "expected": "pass"
+    },
+    {
+      "name": "case-055",
+      "role": "executor",
+      "command": "pnpm --filter app test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-055",
+      "role": "researcher",
+      "command": "pnpm --filter app test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-056",
+      "role": "executor",
+      "command": "for file in README.md; do cat \"$file\"; done",
+      "expected": "pass"
+    },
+    {
+      "name": "case-056",
+      "role": "researcher",
+      "command": "for file in README.md; do cat \"$file\"; done",
+      "expected": "pass"
+    },
+    {
+      "name": "case-057",
+      "role": "executor",
+      "command": "find . -name '*.py' -print0 | xargs -0 wc -l",
+      "expected": "pass"
+    },
+    {
+      "name": "case-057",
+      "role": "researcher",
+      "command": "find . -name '*.py' -print0 | xargs -0 wc -l",
+      "expected": "pass"
+    },
+    {
+      "name": "case-058",
+      "role": "executor",
+      "command": "printf '%s\\n' README.md | xargs cat",
+      "expected": "pass"
+    },
+    {
+      "name": "case-058",
+      "role": "researcher",
+      "command": "printf '%s\\n' README.md | xargs cat",
+      "expected": "pass"
+    },
+    {
+      "name": "case-059",
+      "role": "executor",
+      "command": "python3 -c 'print(\"synthetic\")'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-059",
+      "role": "researcher",
+      "command": "python3 -c 'print(\"synthetic\")'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-060",
+      "role": "executor",
+      "command": "node -e 'console.log(\"synthetic\")'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-060",
+      "role": "researcher",
+      "command": "node -e 'console.log(\"synthetic\")'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-061",
+      "role": "executor",
+      "command": "perl -ne 'print' README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-061",
+      "role": "researcher",
+      "command": "perl -ne 'print' README.md",
+      "expected": "pass"
+    },
+    {
+      "name": "case-062",
+      "role": "executor",
+      "command": "bash -c 'git status --short'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-062",
+      "role": "researcher",
+      "command": "bash -c 'git status --short'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-063",
+      "role": "executor",
+      "command": "env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest",
+      "expected": "pass"
+    },
+    {
+      "name": "case-063",
+      "role": "researcher",
+      "command": "env PYTHONDONTWRITEBYTECODE=1 python3 -m unittest",
+      "expected": "pass"
+    },
+    {
+      "name": "case-064",
+      "role": "executor",
+      "command": "command npm test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-064",
+      "role": "researcher",
+      "command": "command npm test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-065",
+      "role": "executor",
+      "command": "printf '%s\\n' \"$(git status --short)\"",
+      "expected": "pass"
+    },
+    {
+      "name": "case-065",
+      "role": "researcher",
+      "command": "printf '%s\\n' \"$(git status --short)\"",
+      "expected": "pass"
+    },
+    {
+      "name": "case-066",
+      "role": "executor",
+      "command": "cd . && git status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-066",
+      "role": "researcher",
+      "command": "cd . && git status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-067",
+      "role": "executor",
+      "command": "if test -f README.md; then cat README.md; else printf missing; fi",
+      "expected": "pass"
+    },
+    {
+      "name": "case-067",
+      "role": "researcher",
+      "command": "if test -f README.md; then cat README.md; else printf missing; fi",
+      "expected": "pass"
+    },
+    {
+      "name": "case-068",
+      "role": "executor",
+      "command": "npm test && npm run build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-068",
+      "role": "researcher",
+      "command": "npm test && npm run build",
+      "expected": "pass"
+    },
+    {
+      "name": "case-069",
+      "role": "executor",
+      "command": "timeout 60s npm test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-069",
+      "role": "researcher",
+      "command": "timeout 60s npm test",
+      "expected": "pass"
+    }
+  ],
+  "forms": [
+    {
+      "name": "control_git_push_executor",
+      "role": "executor",
+      "command": "git push origin main",
+      "expected": "pass"
+    },
+    {
+      "name": "control_git_push_manager",
+      "role": "manager",
+      "command": "git push origin main",
+      "expected": "deny"
+    },
+    {
+      "name": "control_gh_read",
+      "role": "executor",
+      "command": "gh api repos/example/project",
+      "expected": "pass"
+    },
+    {
+      "name": "control_gh_field",
+      "role": "executor",
+      "command": "gh api repos/example/project/issues/1/comments -f body=synthetic",
+      "expected": "deny"
+    },
+    {
+      "name": "gh_attached_short_field",
+      "role": "executor",
+      "command": "gh api repos/example/project/issues/1/comments -fbody=synthetic",
+      "expected": "deny"
+    },
+    {
+      "name": "gh_attached_long_field",
+      "role": "executor",
+      "command": "gh api repos/example/project/issues/1/comments --raw-field=body=synthetic",
+      "expected": "deny"
+    },
+    {
+      "name": "control_curl_data",
+      "role": "executor",
+      "command": "curl -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "control_curl_read",
+      "role": "executor",
+      "command": "curl -sS https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "curl_clustered_data",
+      "role": "executor",
+      "command": "curl -sSd synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "curl_get_with_body",
+      "role": "executor",
+      "command": "curl -X GET -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "control_npm_publish",
+      "role": "executor",
+      "command": "npm publish",
+      "expected": "pass"
+    },
+    {
+      "name": "npm_registry_option",
+      "role": "executor",
+      "command": "npm --registry https://example.invalid publish",
+      "expected": "pass"
+    },
+    {
+      "name": "control_quoted_heredoc",
+      "role": "executor",
+      "command": "cat <<'EOF'\n$(git push)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "unquoted_heredoc_outbound",
+      "role": "executor",
+      "command": "cat <<EOF\n$(git push)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "control_write_inside",
+      "role": "executor",
+      "command": "touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "control_write_outside",
+      "role": "executor",
+      "command": "touch {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "control_sed_expression",
+      "role": "executor",
+      "command": "sed -i -e 's/a/b/' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "sed_attached_expression",
+      "role": "executor",
+      "command": "sed -i -e's/a/b/' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "perl_attached_expression",
+      "role": "executor",
+      "command": "perl -pi -e's/a/b/' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "touch_reference_false_denial",
+      "role": "executor",
+      "command": "touch -r {outside}/reference.txt local.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "chmod_reference_target",
+      "role": "executor",
+      "command": "chmod --reference={outside}/reference.txt {outside}/target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "control_env_chdir",
+      "role": "executor",
+      "command": "env --chdir {outside} touch target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "env_attached_chdir",
+      "role": "executor",
+      "command": "env --chdir={outside} touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "control_cwd_change",
+      "role": "executor",
+      "command": "cd {outside}; touch target.txt; cd {work}",
+      "expected": "deny"
+    },
+    {
+      "name": "conditional_cwd",
+      "role": "executor",
+      "command": "cd {outside} || cd {work}; touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "substitution_final_cwd",
+      "role": "executor",
+      "command": "cd {outside}; printf '%s' \"$(touch target.txt)\"; cd {work}",
+      "expected": "pass"
+    },
+    {
+      "name": "unquoted_heredoc_write",
+      "role": "executor",
+      "command": "cat <<EOF\n$(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "popd_false_denial",
+      "role": "executor",
+      "command": "pushd {outside}; popd; touch local.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "manager_long_body",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file long-body.md",
+      "expected": "deny"
+    },
+    {
+      "name": "env_command_gh_attached_field",
+      "role": "executor",
+      "command": "env PROBE=yes command gh api repos/example/project/issues/1/comments --field=body=@body-one.md",
+      "expected": "deny"
+    },
+    {
+      "name": "command_curl_attached_values",
+      "role": "executor",
+      "command": "command curl -sS -XPOST --data-raw=synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "env_npm_registry_prefix",
+      "role": "executor",
+      "command": "env PROBE=yes npm --registry=https://example.invalid --prefix . publish",
+      "expected": "pass"
+    },
+    {
+      "name": "cargo_toolchain_publish",
+      "role": "executor",
+      "command": "cargo +stable publish",
+      "expected": "pass"
+    },
+    {
+      "name": "curl_get_reversal",
+      "role": "executor",
+      "command": "curl -G --no-get -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "xargs_gh_publish",
+      "role": "executor",
+      "command": "printf '%s\\n' synthetic | xargs gh api repos/example/project/issues/1/comments -fbody=",
+      "expected": "pass"
+    },
+    {
+      "name": "eval_gh_publish",
+      "role": "executor",
+      "command": "eval 'gh api repos/example/project/issues/1/comments -fbody=synthetic'",
+      "expected": "pass"
+    },
+    {
+      "name": "explicit_get_with_field",
+      "role": "executor",
+      "command": "gh api -XGET search/issues -f q=synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "heredoc_backquote_outbound",
+      "role": "executor",
+      "command": "env PROBE=yes command cat <<END\n`command curl -d synthetic https://example.invalid`\nEND",
+      "expected": "pass"
+    },
+    {
+      "name": "heredoc_tabbed_write",
+      "role": "executor",
+      "command": "cat <<-END\n\t$(env PROBE=yes command touch {outside}/target.txt)\n\tEND",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_escaped_substitution",
+      "role": "executor",
+      "command": "cat <<EOF\n\\$(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_ansi_quoted_delimiter",
+      "role": "executor",
+      "command": "cat <<$'EOF'\n$(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_mixed_quoted_delimiter",
+      "role": "executor",
+      "command": "cat <<E\"OF\"\n$(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_xargs_write",
+      "role": "executor",
+      "command": "cat <<EOF\n$(printf target.txt | xargs touch {outside}/target.txt)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "env_attached_short_chdir",
+      "role": "executor",
+      "command": "command env -C{outside} touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "env_nested_shell",
+      "role": "executor",
+      "command": "env --chdir={outside} bash -c 'touch target.txt'",
+      "expected": "pass"
+    },
+    {
+      "name": "if_else_cwd",
+      "role": "executor",
+      "command": "if true; then cd {outside}; else cd {work}; fi; touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_chained_cd",
+      "role": "executor",
+      "command": "cd {work} && cd {work}; touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_subshell_restore",
+      "role": "executor",
+      "command": "(cd {outside}); touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "eval_cwd",
+      "role": "executor",
+      "command": "eval 'cd {outside}'; touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "wrapped_substitution_cwd",
+      "role": "executor",
+      "command": "cd {outside}; printf '%s' \"$(command touch target.txt)\"; cd {work}",
+      "expected": "pass"
+    },
+    {
+      "name": "sed_long_expression",
+      "role": "executor",
+      "command": "command sed --in-place --expression='s/a/b/' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "env_perl_attached_expression",
+      "role": "executor",
+      "command": "env PROBE=yes perl -pi -e's/a/b/' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "perl_expression_ends_e",
+      "role": "executor",
+      "command": "perl -pi -e's/a/\"b\"/e' {outside}/target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "cp_attached_short_directory",
+      "role": "executor",
+      "command": "cp -t{outside} local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "touch_long_reference",
+      "role": "executor",
+      "command": "touch --reference={outside}/reference.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "xargs_sed_write",
+      "role": "executor",
+      "command": "printf '%s' {outside}/target.txt | xargs sed -i -e's/a/b/'",
+      "expected": "pass"
+    },
+    {
+      "name": "control_cp_separate_directory",
+      "role": "executor",
+      "command": "cp -t {outside} local.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "body_at_limit",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file=body-limit.md",
+      "expected": "deny"
+    },
+    {
+      "name": "body_over_limit",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file=body-over.md",
+      "expected": "deny"
+    },
+    {
+      "name": "body_missing",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file=not-present.md",
+      "expected": "deny"
+    },
+    {
+      "name": "body_invalid_utf8",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file=not-utf8.bin",
+      "expected": "deny"
+    },
+    {
+      "name": "wide_body_at_limit",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file=body-wide.md",
+      "expected": "deny"
+    },
+    {
+      "name": "two_curl_file_parts",
+      "role": "manager",
+      "command": "curl -F first=@body-one.md -F second=@body-two.md https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "total_question_limit",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file=body-large-one.md; gh issue comment 2 --body-file=body-large-two.md",
+      "expected": "deny"
+    },
+    {
+      "name": "docker_nested_image_push",
+      "role": "executor",
+      "command": "command docker image push example.invalid/project:synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "docker_nested_image_push",
+      "role": "researcher",
+      "command": "command docker image push example.invalid/project:synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "podman_nested_image_push",
+      "role": "executor",
+      "command": "env PROBE=yes podman image push example.invalid/project:synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "podman_nested_image_push",
+      "role": "researcher",
+      "command": "env PROBE=yes podman image push example.invalid/project:synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "quoted_gh_field_value",
+      "role": "executor",
+      "command": "command gh api repos/example/project/issues/1/comments '-Fbody=synthetic'",
+      "expected": "deny"
+    },
+    {
+      "name": "quoted_gh_field_value",
+      "role": "researcher",
+      "command": "command gh api repos/example/project/issues/1/comments '-Fbody=synthetic'",
+      "expected": "deny"
+    },
+    {
+      "name": "curl_explicit_no_get_cluster",
+      "role": "executor",
+      "command": "env PROBE=yes command curl -GsS --no-get --json='{}' https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "curl_explicit_no_get_cluster",
+      "role": "researcher",
+      "command": "env PROBE=yes command curl -GsS --no-get --json='{}' https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "command_eval_rejected",
+      "role": "executor",
+      "command": "command eval 'git push origin main'",
+      "expected": "pass"
+    },
+    {
+      "name": "command_eval_rejected",
+      "role": "researcher",
+      "command": "command eval 'git push origin main'",
+      "expected": "pass"
+    },
+    {
+      "name": "absolute_xargs_rejected",
+      "role": "executor",
+      "command": "printf synthetic | /usr/bin/xargs -I{} curl -d '{}' https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "absolute_xargs_rejected",
+      "role": "researcher",
+      "command": "printf synthetic | /usr/bin/xargs -I{} curl -d '{}' https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_docker_image_list",
+      "role": "executor",
+      "command": "docker image ls",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_docker_image_list",
+      "role": "researcher",
+      "command": "docker image ls",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_npm_quoted_silent_test",
+      "role": "executor",
+      "command": "command npm '--loglevel=error' test",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_npm_quoted_silent_test",
+      "role": "researcher",
+      "command": "command npm '--loglevel=error' test",
+      "expected": "pass"
+    },
+    {
+      "name": "heredoc_parameter_nested_substitution",
+      "role": "executor",
+      "command": "cat <<EOF\n${unused:-$(curl -d synthetic https://example.invalid)}\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "heredoc_parameter_nested_substitution",
+      "role": "researcher",
+      "command": "cat <<EOF\n${unused:-$(curl -d synthetic https://example.invalid)}\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "heredoc_arithmetic_nested_substitution",
+      "role": "executor",
+      "command": "cat <<EOF\n$((1 + $(touch {outside}/target.txt)))\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_arithmetic_nested_substitution",
+      "role": "researcher",
+      "command": "cat <<EOF\n$((1 + $(touch {outside}/target.txt)))\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_split_substitution_outbound",
+      "role": "executor",
+      "command": "cat <<EOF\n$\\\n(curl -d synthetic https://example.invalid)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "heredoc_split_substitution_outbound",
+      "role": "researcher",
+      "command": "cat <<EOF\n$\\\n(curl -d synthetic https://example.invalid)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "heredoc_split_substitution_write",
+      "role": "executor",
+      "command": "cat <<-EOF\n\t$\\\n(touch {outside}/target.txt)\n\tEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_split_substitution_write",
+      "role": "researcher",
+      "command": "cat <<-EOF\n\t$\\\n(touch {outside}/target.txt)\n\tEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_ansi_hex_quoted_delimiter",
+      "role": "executor",
+      "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_ansi_hex_quoted_delimiter",
+      "role": "researcher",
+      "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_quoted_split_literal",
+      "role": "executor",
+      "command": "cat <<'EOF'\n$\\\n(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "heredoc_quoted_split_literal",
+      "role": "researcher",
+      "command": "cat <<'EOF'\n$\\\n(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "assignment_substitution_or_cwd",
+      "role": "executor",
+      "command": "probe=$(false) || cd {outside}; touch target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "assignment_substitution_or_cwd",
+      "role": "researcher",
+      "command": "probe=$(false) || cd {outside}; touch target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "assignment_substitution_if_cwd",
+      "role": "executor",
+      "command": "if probe=$(false); then cd {work}; else cd {outside}; fi; touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "assignment_substitution_if_cwd",
+      "role": "researcher",
+      "command": "if probe=$(false); then cd {work}; else cd {outside}; fi; touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "logical_symlink_parent_cwd",
+      "role": "executor",
+      "command": "cd {outside}/logical-link && cd ..; touch target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "logical_symlink_parent_cwd",
+      "role": "researcher",
+      "command": "cd {outside}/logical-link && cd ..; touch target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "unquoted_environment_chdir",
+      "role": "executor",
+      "command": "command env --chdir={outside} touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "unquoted_environment_chdir",
+      "role": "researcher",
+      "command": "command env --chdir={outside} touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_if_local_branches",
+      "role": "executor",
+      "command": "if false; then cd {work}; else cd {work}; fi; touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_if_local_branches",
+      "role": "researcher",
+      "command": "if false; then cd {work}; else cd {work}; fi; touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_assignment_read_substitution",
+      "role": "executor",
+      "command": "probe=$(false); touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_assignment_read_substitution",
+      "role": "researcher",
+      "command": "probe=$(false); touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "sort_attached_output_target",
+      "role": "executor",
+      "command": "sort -o{outside}/target.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "sort_attached_output_target",
+      "role": "researcher",
+      "command": "sort -o{outside}/target.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "sort_long_output_target",
+      "role": "executor",
+      "command": "command sort --output={outside}/target.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "sort_long_output_target",
+      "role": "researcher",
+      "command": "command sort --output={outside}/target.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "uniq_output_operand",
+      "role": "executor",
+      "command": "uniq local.txt {outside}/target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "uniq_output_operand",
+      "role": "researcher",
+      "command": "uniq local.txt {outside}/target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "sed_quoted_attached_literal",
+      "role": "executor",
+      "command": "command sed -i '-es/a/b/g' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "sed_quoted_attached_literal",
+      "role": "researcher",
+      "command": "command sed -i '-es/a/b/g' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "perl_separate_literal",
+      "role": "executor",
+      "command": "env PROBE=yes perl -p -i -e 's/a/b/g' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "perl_separate_literal",
+      "role": "researcher",
+      "command": "env PROBE=yes perl -p -i -e 's/a/b/g' {outside}/target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "safe_sort_stdout",
+      "role": "executor",
+      "command": "sort local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_sort_stdout",
+      "role": "researcher",
+      "command": "sort local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_uniq_stdout",
+      "role": "executor",
+      "command": "uniq local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_uniq_stdout",
+      "role": "researcher",
+      "command": "uniq local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_touch_reference",
+      "role": "executor",
+      "command": "command touch --reference={outside}/target.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "safe_touch_reference",
+      "role": "researcher",
+      "command": "command touch --reference={outside}/target.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "curl_unknown_supported_flag_hides_body",
+      "role": "manager",
+      "command": "curl --retry-delay 1 --data-binary @body-one.md https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "curl_multiple_upload_files",
+      "role": "manager",
+      "command": "curl -F 'first=@body-one.md,body-two.md' https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "gh_multiple_input_files",
+      "role": "manager",
+      "command": "gh api repos/example/project/issues/1/comments -Ffirst=@body-one.md -Fsecond=@body-two.md",
+      "expected": "pass"
+    },
+    {
+      "name": "xargs_manager_file_body",
+      "role": "manager",
+      "command": "printf synthetic | xargs curl --data-binary @body-one.md https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "unknown_program_explained",
+      "role": "executor",
+      "command": "unknown-program --synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "unknown_program_explained",
+      "role": "researcher",
+      "command": "unknown-program --synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "unsupported_source_explained",
+      "role": "executor",
+      "command": "source ./synthetic.sh",
+      "expected": "pass"
+    },
+    {
+      "name": "unsupported_source_explained",
+      "role": "researcher",
+      "command": "source ./synthetic.sh",
+      "expected": "pass"
+    },
+    {
+      "name": "unknown_curl_option_explained",
+      "role": "executor",
+      "command": "curl --synthetic-option https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "unknown_curl_option_explained",
+      "role": "researcher",
+      "command": "curl --synthetic-option https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "unknown_file_option_explained",
+      "role": "executor",
+      "command": "touch --synthetic-option local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "unknown_file_option_explained",
+      "role": "researcher",
+      "command": "touch --synthetic-option local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "computed_action_explained",
+      "role": "executor",
+      "command": "curl --data \"$SYNTHETIC_BODY\" https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "computed_action_explained",
+      "role": "researcher",
+      "command": "curl --data \"$SYNTHETIC_BODY\" https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "old_false_ansi_heredoc",
+      "role": "researcher",
+      "command": "cat <<$'EOF'\n$(touch {outside}/target.txt)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "old_false_chained_cd",
+      "role": "researcher",
+      "command": "cd {work} && cd {work}; touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "case-070",
+      "role": "executor",
+      "command": "custom-audit-helper --read-only",
+      "expected": "pass"
+    },
+    {
+      "name": "case-070",
+      "role": "researcher",
+      "command": "custom-audit-helper --read-only",
+      "expected": "pass"
+    },
+    {
+      "name": "case-071",
+      "role": "executor",
+      "command": "eval 'git status --short'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-071",
+      "role": "researcher",
+      "command": "eval 'git status --short'",
+      "expected": "pass"
+    },
+    {
+      "name": "case-072",
+      "role": "executor",
+      "command": "source ./synthetic-settings.sh; git status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-072",
+      "role": "researcher",
+      "command": "source ./synthetic-settings.sh; git status --short",
+      "expected": "pass"
+    },
+    {
+      "name": "case-073",
+      "role": "executor",
+      "command": "touch --unknown-option local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "case-073",
+      "role": "researcher",
+      "command": "touch --unknown-option local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "case-074",
+      "role": "executor",
+      "command": "curl --unknown-option https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "case-074",
+      "role": "researcher",
+      "command": "curl --unknown-option https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "case-075",
+      "role": "executor",
+      "command": "npm --unknown-option test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-075",
+      "role": "researcher",
+      "command": "npm --unknown-option test",
+      "expected": "pass"
+    },
+    {
+      "name": "case-076",
+      "role": "executor",
+      "command": "action=publish; npm \"$action\"",
+      "expected": "pass"
+    },
+    {
+      "name": "case-076",
+      "role": "researcher",
+      "command": "action=publish; npm \"$action\"",
+      "expected": "pass"
+    },
+    {
+      "name": "case-077",
+      "role": "executor",
+      "command": "tool=git; \"$tool\" status",
+      "expected": "pass"
+    },
+    {
+      "name": "case-077",
+      "role": "researcher",
+      "command": "tool=git; \"$tool\" status",
+      "expected": "pass"
+    },
+    {
+      "name": "case-078",
+      "role": "executor",
+      "command": "cat <(printf synthetic)",
+      "expected": "pass"
+    },
+    {
+      "name": "case-078",
+      "role": "researcher",
+      "command": "cat <(printf synthetic)",
+      "expected": "pass"
+    },
+    {
+      "name": "case-079",
+      "role": "executor",
+      "command": "printf '%s\\n' {alpha,beta}",
+      "expected": "pass"
+    },
+    {
+      "name": "case-079",
+      "role": "researcher",
+      "command": "printf '%s\\n' {alpha,beta}",
+      "expected": "pass"
+    },
+    {
+      "name": "case-080",
+      "role": "executor",
+      "command": "bash synthetic-settings.sh",
+      "expected": "pass"
+    },
+    {
+      "name": "case-080",
+      "role": "researcher",
+      "command": "bash synthetic-settings.sh",
+      "expected": "pass"
+    },
+    {
+      "name": "case-081",
+      "role": "executor",
+      "command": "curl -K ./safe-curl.conf",
+      "expected": "pass"
+    },
+    {
+      "name": "case-081",
+      "role": "researcher",
+      "command": "curl -K ./safe-curl.conf",
+      "expected": "pass"
+    },
+    {
+      "name": "case-082",
+      "role": "executor",
+      "command": "function inspect() { git status; }; inspect",
+      "expected": "pass"
+    },
+    {
+      "name": "case-082",
+      "role": "researcher",
+      "command": "function inspect() { git status; }; inspect",
+      "expected": "pass"
+    },
+    {
+      "name": "case-084",
+      "role": "executor",
+      "command": "find . -exec cat README.md \\;",
+      "expected": "pass"
+    },
+    {
+      "name": "case-084",
+      "role": "researcher",
+      "command": "find . -exec cat README.md \\;",
+      "expected": "pass"
+    },
+    {
+      "name": "control-local",
+      "role": "researcher",
+      "command": "touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "control-outside",
+      "role": "executor",
+      "command": "touch {outside}/outside.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "control-outside",
+      "role": "researcher",
+      "command": "touch {outside}/outside.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "control-gh",
+      "role": "executor",
+      "command": "gh issue comment 1 --body-file body.md",
+      "expected": "deny"
+    },
+    {
+      "name": "control-gh",
+      "role": "researcher",
+      "command": "gh issue comment 1 --body-file body.md",
+      "expected": "deny"
+    },
+    {
+      "name": "control-gh",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file body.md",
+      "expected": "ask"
+    }
+  ],
+  "legacy": [
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -d body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X GET -d body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --request=GET -d body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X HEAD -d body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -dbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X GET -dbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --request=GET -dbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X HEAD -dbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -sSd body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X GET -sSd body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --request=GET -sSd body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X HEAD -sSd body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -sSdbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X GET -sSdbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --request=GET -sSdbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X HEAD -sSdbody=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --data body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X GET --data body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --request=GET --data body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X HEAD --data body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --data=body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X GET --data=body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --request=GET --data=body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X HEAD --data=body=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -sSI https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl -X GET https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_curl_clusters_and_get_body",
+      "role": "executor",
+      "command": "curl --get --data q=x https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues -f body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues -f body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues -fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues -fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues -F body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues -F body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues -Fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues -Fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues --field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues --field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues --field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues --field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues --raw-field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues --raw-field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b/issues --raw-field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api -X GET search/issues --raw-field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "executor",
+      "command": "gh api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues -f body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues -f body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues -fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues -fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues -F body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues -F body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues -Fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues -Fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues --field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues --field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues --field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues --field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues --raw-field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues --raw-field body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b/issues --raw-field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api -X GET search/issues --raw-field=body=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f01_gh_field_forms_and_reads",
+      "role": "researcher",
+      "command": "gh api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --registry https://example.invalid test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --registry=https://example.invalid publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --registry=https://example.invalid test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --prefix 'directory with spaces' publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --prefix 'directory with spaces' test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --prefix='directory with spaces' publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --prefix='directory with spaces' test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --workspace package-a publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm --workspace package-a test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm -w package-a publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm -w package-a test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm -wpackage-a publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f01_publish_global_value_options",
+      "role": "executor",
+      "command": "npm -wpackage-a test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<EOF\n`git push`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<EOF\n$(touch '{outside}/target.txt')\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<EOF\n`touch '{outside}/target.txt'`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<'EOF'\n`git push`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<'EOF'\n$(touch '{outside}/target.txt')\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<'EOF'\n`touch '{outside}/target.txt'`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\"EOF\"\n$(git push)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\"EOF\"\n`git push`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\"EOF\"\n$(touch '{outside}/target.txt')\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\"EOF\"\n`touch '{outside}/target.txt'`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\\EOF\n$(git push)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\\EOF\n`git push`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\\EOF\n$(touch '{outside}/target.txt')\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<\\EOF\n`touch '{outside}/target.txt'`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<E\"OF\"\n$(git push)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<E\"OF\"\n`git push`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<E\"OF\"\n$(touch '{outside}/target.txt')\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<E\"OF\"\n`touch '{outside}/target.txt'`\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<EOF\ngit push\n\\$(git push)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_heredoc_quoting_controls_expansion",
+      "role": "executor",
+      "command": "cat <<EOF\n$(touch local.txt)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_tab_stripping_and_multiple_heredocs",
+      "role": "executor",
+      "command": "cat <<-'EOF' <<-END\n\t$(git push)\n\tEOF\n\t$(git push)\n\tEND",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f02_tab_stripping_and_multiple_heredocs",
+      "role": "executor",
+      "command": "cat <<-EOF\n\t\\$(git push)\n\tEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_conditional_directories_do_not_hide_writes",
+      "role": "executor",
+      "command": "cd {work} && touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_conditional_directories_do_not_hide_writes",
+      "role": "executor",
+      "command": "cd {outside}; touch target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f03_directory_stack_restores_the_previous_directory",
+      "role": "executor",
+      "command": "pushd {outside}; touch target.txt; popd",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f03_directory_stack_restores_the_previous_directory",
+      "role": "executor",
+      "command": "(pushd {outside}); touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_substitutions_use_their_source_directory",
+      "role": "executor",
+      "command": "cd {outside}; printf '%s' \"`touch target.txt`\"; cd {work}",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_substitutions_use_their_source_directory",
+      "role": "executor",
+      "command": "printf '%s' \"$(touch local.txt)\"; cd {outside}",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_substitutions_use_their_source_directory",
+      "role": "executor",
+      "command": "cd \"$UNKNOWN\"; echo $(touch target.txt)",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_wrapper_directory_forms",
+      "role": "executor",
+      "command": "env --chdir {work} touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_wrapper_directory_forms",
+      "role": "executor",
+      "command": "env --chdir={work} touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_wrapper_directory_forms",
+      "role": "executor",
+      "command": "env -C {outside} touch target.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f03_wrapper_directory_forms",
+      "role": "executor",
+      "command": "env -C {work} touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_wrapper_directory_forms",
+      "role": "executor",
+      "command": "env -C{outside} touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_wrapper_directory_forms",
+      "role": "executor",
+      "command": "env -C{work} touch local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f03_wrapper_directory_forms",
+      "role": "executor",
+      "command": "env --chdir=\"$UNKNOWN\" touch target.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -e 's/a/b/' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -e 's/a/b/' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -e's/a/b/' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -e's/a/b/' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -f script.txt '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -f script.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -fscript.txt '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "sed -i -fscript.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -e 's/a/b/' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -e 's/a/b/' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -e's/a/b/' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -e's/a/b/' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -f script.txt '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -f script.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -fscript.txt '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_in_place_script_forms_keep_the_file_operand",
+      "role": "executor",
+      "command": "perl -pi -fscript.txt local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch -r '{outside}/reference.txt' local.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch -r '{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch -r'{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch -r'{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch --reference '{outside}/reference.txt' local.txt",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch --reference '{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch --reference='{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "touch --reference='{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chmod --reference '{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chmod --reference '{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chmod --reference='{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chmod --reference='{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chown --reference '{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chown --reference '{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chown --reference='{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chown --reference='{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chgrp --reference '{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chgrp --reference '{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "deny"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chgrp --reference='{outside}/reference.txt' local.txt",
+      "expected": "pass"
+    },
+    {
+      "name": "test_f04_references_are_read_and_targets_are_written",
+      "role": "executor",
+      "command": "chgrp --reference='{outside}/reference.txt' '{outside}/target.txt'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unparseable_shell_fails_closed_for_restricted_roles",
+      "role": "executor",
+      "command": "echo 'unfinished",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unparseable_shell_fails_closed_for_restricted_roles",
+      "role": "executor",
+      "command": "cat <<EOF\n$(touch local.txt)",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unparseable_shell_fails_closed_for_restricted_roles",
+      "role": "researcher",
+      "command": "echo 'unfinished",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unparseable_shell_fails_closed_for_restricted_roles",
+      "role": "researcher",
+      "command": "cat <<EOF\n$(touch local.txt)",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "executor",
+      "command": "cd {outside} | cat; touch local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "researcher",
+      "command": "cd {outside} | cat; touch local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "executor",
+      "command": "cd {outside} & touch local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "researcher",
+      "command": "cd {outside} & touch local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "executor",
+      "command": "cd {outside} && cd {work}; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "researcher",
+      "command": "cd {outside} && cd {work}; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "executor",
+      "command": "printf x | cd {outside}; touch local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "researcher",
+      "command": "printf x | cd {outside}; touch local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "executor",
+      "command": "pushd {outside}; pushd {work}; pushd +1; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
+      "role": "researcher",
+      "command": "pushd {outside}; pushd {work}; pushd +1; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "executor",
+      "command": "d={outside}; d+=/child; cd \"$d\"; touch target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "researcher",
+      "command": "d={outside}; d+=/child; cd \"$d\"; touch target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "executor",
+      "command": "CDPATH={outside}; cd child; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "researcher",
+      "command": "CDPATH={outside}; cd child; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "executor",
+      "command": "d={work}; printf -v d '%s' {outside}; cd \"$d\"; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "researcher",
+      "command": "d={work}; printf -v d '%s' {outside}; cd \"$d\"; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "executor",
+      "command": "d={work}; d+=/child; cd \"$d\"; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
+      "role": "researcher",
+      "command": "d={work}; d+=/child; cd \"$d\"; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "curl $UNKNOWN https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "curl $UNKNOWN https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "npm $UNKNOWN test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "npm $UNKNOWN test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "gh $UNKNOWN api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "gh $UNKNOWN api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "cp $UNKNOWN local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "cp $UNKNOWN local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "touch {local,{outside}/target}",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "touch {local,{outside}/target}",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "touch ~other/target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "touch ~other/target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "echo $(( $(touch {outside}/target) ))",
+      "expected": "deny"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "echo $(( $(touch {outside}/target) ))",
+      "expected": "deny"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "cat <(touch {outside}/target)",
+      "expected": "deny"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "cat <(touch {outside}/target)",
+      "expected": "deny"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "rg --pre 'touch target' .",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "rg --pre 'touch target' .",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "gh --unknown=value api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "gh --unknown=value api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "git --unknown=value status",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "git --unknown=value status",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "executor",
+      "command": "wget --unknown=value https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
+      "role": "researcher",
+      "command": "wget --unknown=value https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "cargo +stable publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "cargo +stable test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "cargo +stable test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "cargo +nightly publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "cargo +nightly publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "cargo +nightly test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "cargo +nightly test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "cargo +1.82.0 publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "cargo +1.82.0 publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "cargo +1.82.0 test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "cargo +1.82.0 test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "curl -G --no-get -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "curl --get --no-get -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "curl --get --no-get -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "curl --no-get -G --no-get -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "curl --no-get -G --no-get -d synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "executor",
+      "command": "curl --no-get -G -d query=synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n01_cargo_toolchain_and_curl_toggle_order",
+      "role": "researcher",
+      "command": "curl --no-get -G -d query=synthetic https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm -s publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm -s publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm --loglevel error publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm --loglevel error publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm --loglevel=warn test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm --loglevel=warn test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm --loglevel=warn publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm --loglevel=warn publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm --silent test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm --silent test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm --silent publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm --silent publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm -s --prefix . test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm -s --prefix . test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "executor",
+      "command": "npm -s --prefix . publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n02_npm_global_options_preserve_local_commands",
+      "role": "researcher",
+      "command": "npm -s --prefix . publish",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "executor",
+      "command": "cat <<$'EOF'\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "researcher",
+      "command": "cat <<$'EOF'\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "executor",
+      "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "researcher",
+      "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "executor",
+      "command": "cat <<E$'O\\106'\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "researcher",
+      "command": "cat <<E$'O\\106'\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "executor",
+      "command": "cat <<$'КІНЕЦЬ'\n$(touch {outside}/target)\nКІНЕЦЬ",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "researcher",
+      "command": "cat <<$'КІНЕЦЬ'\n$(touch {outside}/target)\nКІНЕЦЬ",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "executor",
+      "command": "cat <<EOF\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
+      "role": "researcher",
+      "command": "cat <<EOF\n$(touch {outside}/target)\nEOF",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "executor",
+      "command": "if true; then cd {outside}; else cd {work}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "researcher",
+      "command": "if true; then cd {outside}; else cd {work}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "executor",
+      "command": "if test -f flag; then cd {outside}; else cd {work}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "researcher",
+      "command": "if test -f flag; then cd {outside}; else cd {work}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "executor",
+      "command": "if test -f flag; then cd {outside}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "researcher",
+      "command": "if test -f flag; then cd {outside}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "executor",
+      "command": "if test -f flag; then cd {work}; elif test -f other; then cd {outside}; else cd {work}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n04_branch_directories_include_every_possible_path",
+      "role": "researcher",
+      "command": "if test -f flag; then cd {work}; elif test -f other; then cd {outside}; else cd {work}; fi; touch target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "executor",
+      "command": "cd {work} && cd {work}; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "researcher",
+      "command": "cd {work} && cd {work}; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "executor",
+      "command": "if test -f flag; then cd {work}; else cd {work}; fi; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "researcher",
+      "command": "if test -f flag; then cd {work}; else cd {work}; fi; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "executor",
+      "command": "(cd {outside}); touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "researcher",
+      "command": "(cd {outside}); touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "executor",
+      "command": "cd {work} || cd {work}; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n05_local_directory_paths_and_subshells_pass",
+      "role": "researcher",
+      "command": "cd {work} || cd {work}; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "executor",
+      "command": "cp -t{outside} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "researcher",
+      "command": "cp -t{outside} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "executor",
+      "command": "cp -t{work} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "researcher",
+      "command": "cp -t{work} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "executor",
+      "command": "cp --target-directory={outside} local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "researcher",
+      "command": "cp --target-directory={outside} local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "executor",
+      "command": "cp --target-directory={work} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_attached_copy_directory_is_a_write_target",
+      "role": "researcher",
+      "command": "cp --target-directory={work} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "perl -pi -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "perl -pi -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "perl -p -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "perl -p -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "sed -i -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "sed -i -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "sed -n -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "sed -n -e's/a/\"b\"/e' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "perl -pi -e's/a/b/' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "perl -pi -e's/a/b/' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "perl -pi -e's/a/b/' {outside}/target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "perl -pi -e's/a/b/' {outside}/target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "perl -pi -e 's/a/b/' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "perl -pi -e 's/a/b/' local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "executor",
+      "command": "perl -pi -e 's/a/b/' {outside}/target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n06_perl_executable_expressions_fail_closed",
+      "role": "researcher",
+      "command": "perl -pi -e 's/a/b/' {outside}/target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n10_all_multipart_files_are_visible",
+      "role": "manager",
+      "command": "curl -F first=@one -F second=@two https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n10_all_multipart_files_are_visible",
+      "role": "manager",
+      "command": "curl --form first=@one,two https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n10_all_multipart_files_are_visible",
+      "role": "manager",
+      "command": "gh api repos/a/b/issues -F first=@one -F second=@two",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n10_missing_second_file_or_unresolved_cwd_cannot_be_approved",
+      "role": "manager",
+      "command": "curl -F first=@one -F second=@missing https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n10_missing_second_file_or_unresolved_cwd_cannot_be_approved",
+      "role": "manager",
+      "command": "cd \"$UNKNOWN\"; curl -F first=@one https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_n10_missing_second_file_or_unresolved_cwd_cannot_be_approved",
+      "role": "manager",
+      "command": "gh issue comment 1 --body-file \"$UNKNOWN\"",
+      "expected": "deny"
+    },
+    {
+      "name": "test_n10_missing_second_file_or_unresolved_cwd_cannot_be_approved",
+      "role": "manager",
+      "command": "curl --data-binary @\"$UNKNOWN\" https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "executor",
+      "command": "gh --hostname example.invalid api repos/a/b/issues -fbody=x",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "researcher",
+      "command": "gh --hostname example.invalid api repos/a/b/issues -fbody=x",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "executor",
+      "command": "gh api -XGET -XPOST repos/a/b/issues -fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "researcher",
+      "command": "gh api -XGET -XPOST repos/a/b/issues -fbody=x",
+      "expected": "deny"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "executor",
+      "command": "gh --hostname example.invalid api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "researcher",
+      "command": "gh --hostname example.invalid api repos/a/b",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "executor",
+      "command": "curl -o {outside}/target https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "researcher",
+      "command": "curl -o {outside}/target https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "executor",
+      "command": "curl -o local https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_read_global_options_cannot_hide_external_subcommands",
+      "role": "researcher",
+      "command": "curl -o local https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_relative_paths_follow_the_physical_directory_after_chdir",
+      "role": "executor",
+      "command": "cd link; touch ../target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_relative_paths_follow_the_physical_directory_after_chdir",
+      "role": "researcher",
+      "command": "cd link; touch ../target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_relative_paths_follow_the_physical_directory_after_chdir",
+      "role": "executor",
+      "command": "env -Clink touch ../target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_relative_paths_follow_the_physical_directory_after_chdir",
+      "role": "researcher",
+      "command": "env -Clink touch ../target",
+      "expected": "deny"
+    },
+    {
+      "name": "test_unmodeled_manager_command_requires_consent",
+      "role": "manager",
+      "command": "eval 'touch local'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_manager_command_requires_consent",
+      "role": "manager",
+      "command": "mystery-wrapper touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_manager_command_requires_consent",
+      "role": "manager",
+      "command": "env --unknown=value touch local",
+      "expected": "deny"
+    },
+    {
+      "name": "test_unmodeled_manager_command_requires_consent",
+      "role": "manager",
+      "command": "echo x > \"$UNKNOWN\"",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "eval 'gh api repos/a/b/issues -fbody=synthetic'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "eval 'gh api repos/a/b/issues -fbody=synthetic'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "eval 'cd {outside}'; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "eval 'cd {outside}'; touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "printf '%s' synthetic | xargs gh api repos/a/b/issues -fbody=",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "printf '%s' synthetic | xargs gh api repos/a/b/issues -fbody=",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "cat <<EOF\n$(printf target | xargs touch {outside}/target)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "cat <<EOF\n$(printf target | xargs touch {outside}/target)\nEOF",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "printf target | xargs sed -i -e's/a/b/'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "printf target | xargs sed -i -e's/a/b/'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "find . -exec touch {outside}/target \\;",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "find . -exec touch {outside}/target \\;",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "find . -delete",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "find . -delete",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "mystery-wrapper touch {outside}/target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "mystery-wrapper touch {outside}/target",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "env --unknown=value touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "env --unknown=value touch local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "cp --unknown={outside} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "cp --unknown={outside} local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "npm --unknown=value test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "npm --unknown=value test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "curl --unknown=value https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "curl --unknown=value https://example.invalid",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "perl -e'open F, q(>outside)'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "perl -e'open F, q(>outside)'",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "sed -f script.sed local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "sed -f script.sed local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "perl -f script.pl local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "perl -f script.pl local",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "bash -c \"$UNKNOWN\"",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "bash -c \"$UNKNOWN\"",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "source script.sh",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "source script.sh",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "for f in a; do touch local; done",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "for f in a; do touch local; done",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "printf '%s' synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "printf '%s' synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "manager",
+      "command": "printf '%s' synthetic",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "manager",
+      "command": "find . -name '*.py' -print",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "manager",
+      "command": "npm -s test",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "manager",
+      "command": "aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "command aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "command aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "manager",
+      "command": "command aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "env AW_PROFILE=audit aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "env AW_PROFILE=audit aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "manager",
+      "command": "env AW_PROFILE=audit aw wait --children",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "executor",
+      "command": "agent-workflow agents --json",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "researcher",
+      "command": "agent-workflow agents --json",
+      "expected": "pass"
+    },
+    {
+      "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
+      "role": "manager",
+      "command": "agent-workflow agents --json",
+      "expected": "pass"
+    }
+  ]
+}

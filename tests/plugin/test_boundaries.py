@@ -1,0 +1,174 @@
+import os
+from pathlib import Path
+
+from tests.plugin.helpers import ROOT, IsolatedTestCase
+
+from agent_workflow.hooks import coordinator, shell
+from agent_workflow.hooks.handlers import outbound, write_scope
+
+
+def bash(command, cwd):
+    return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+
+
+def edit(path, cwd, tool="Write"):
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    return {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {key: str(path)}, "cwd": str(cwd)}
+
+
+class ShellTest(IsolatedTestCase):
+    def names(self, command, cwd="/w"):
+        return [(simple.program, simple.args) for simple in shell.commands(command, Path(cwd), {"HOME": "/srv/u"})]
+
+    def test_operators_quotes_and_wrappers(self):
+        self.assertEqual(self.names("a 'x y' && b \"z\" | c; d"), [("a", ["x y"]), ("b", ["z"]), ("c", []), ("d", [])])
+        self.assertEqual(self.names("sudo -u root env A=1 timeout 5 git status"), [("git", ["status"])])
+        self.assertEqual(self.names("nice -n 3 git push"), [("nice", ["-n", "3", "git", "push"])])
+
+    def test_heredoc_body_is_scanned_as_text(self):
+        heredoc = "cat > f <<'EOF'\ngit push\n> /etc/x\nEOF\necho ok"
+        self.assertEqual(self.names(heredoc), [("cat", []), ("git", ["push"]), ("", []),
+                                             ("EOF", []), ("echo", ["ok"])])
+
+    def test_nested_shell_and_substitution(self):
+        self.assertIn(("git", ["push"]), self.names("bash -c 'git push'"))
+        self.assertIn(("git", ["push"]), self.names("echo $(git push)"))
+
+    def test_cd_changes_cwd_and_subshell_restores_it(self):
+        simples = shell.commands("cd sub && touch a; (cd /x && touch b); touch c", Path("/w"), {})
+        cwds = {name: {str(simple.cwd) for simple in simples if simple.program == "touch" and simple.args == [name]}
+                for name in ("a", "b", "c")}
+        self.assertEqual(cwds, {"a": {"/w/sub"}, "b": {"/x"}, "c": {"/w/sub"}})
+
+    def test_unclosed_quote_raises(self):
+        with self.assertRaises(ValueError):
+            shell.commands("echo 'oops", Path("/w"), {})
+
+    def test_expand_known_and_unknown(self):
+        self.assertEqual(shell.expand(shell.Word("$HOME/x"), {"HOME": "/h"}), "/h/x")
+        self.assertIsNone(shell.expand(shell.Word("$NOPE/x"), {}))
+        self.assertIsNone(shell.expand(shell.Word("$(date)", True), {}))
+        self.assertEqual(shell.expand(shell.Word("~/x"), {"HOME": "/h"}), "/h/x")
+
+    def test_descriptor_redirect_is_not_a_file(self):
+        self.assertFalse(shell.writes_file("2>&", shell.Word("1")))
+        self.assertTrue(shell.writes_file("2>", shell.Word("log")))
+        self.assertFalse(shell.writes_file("<", shell.Word("in")))
+
+
+class OutboundTest(IsolatedTestCase):
+    def decide(self, role, command, cwd=None):
+        if role:
+            self.set_role(role, self.make_topic())
+        else:
+            os.environ.pop("AW_ROLE", None)
+        ctx = coordinator.Context({})
+        return outbound.handle(bash(command, cwd or self.tmp), ctx)
+
+    def test_covered_actions(self):
+        for command in ("gh pr create --title t --body b", "gh issue comment 3 --body x",
+                        "gh release create v1 --notes x", "gh api repos/a/b/issues -fbody=x",
+                        "gh api repos/a/b/issues --input missing.json"):
+            self.assertEqual(self.decide("executor", command)["decision"], "deny", command)
+
+    def test_uncovered_actions_pass_like_the_reference(self):
+        for command in ("git push origin main", "git -C repo push", "gh release create v1", "gh repo create a/b",
+                        "gh api repos/a/b/issues -f title=x", "gh api -X PATCH repos/a/b", "npm publish",
+                        "twine upload dist/*", "yarn npm publish", "curl -d x=1 https://h", "curl -X DELETE https://h/a",
+                        "curl -T f https://h", "wget --post-file=f https://h", "ssh host uptime",
+                        "scp a host:/b", "rsync -a dir/ user@host:dir/", "bash -c 'git push'"):
+            self.assertIsNone(self.decide("executor", command), command)
+
+    def test_reads_and_local_work_pass(self):
+        for command in ("git status", "git log -p", "gh pr view 3", "gh pr list", "gh api repos/a/b",
+                        "gh api -X GET search/issues -f q=x", "curl -sS https://h", "curl -I https://h",
+                        "wget https://h/file", "rsync -a src/ dst/", "npm test", "yarn npm info x", "ssh -V",
+                        "echo 'git push' > notes.md", "cat <<'EOF'\ngit push\nEOF"):
+            self.assertIsNone(self.decide("executor", command), command)
+
+    def test_manager_is_asked_with_body_file(self):
+        body = self.tmp / "body.md"
+        body.write_text("Текст для колег.\n", encoding="utf-8")
+        answer = self.decide("manager", "gh pr create --repo example/project --head synthetic --title t --body-file body.md", cwd=self.tmp)
+        self.assertEqual(answer["decision"], "ask")
+        self.assertIn("Текст для колег.", answer["reason"])
+        self.assertIn("gh pr create", answer["reason"])
+
+    def test_body_beyond_the_old_limit_is_shown_in_full(self):
+        body = self.tmp / "long.md"
+        body.write_text("я" * 5000, encoding="utf-8")
+        reason = self.decide("manager", "gh issue create --repo example/project --body-file long.md", cwd=self.tmp)["reason"]
+        self.assertIn("я" * 5000, reason)
+
+    def test_no_role_is_untouched(self):
+        self.assertIsNone(self.decide(None, "git push"))
+
+    def test_researcher_refusal_names_next_step(self):
+        (self.tmp / "body.md").write_text("Synthetic body", encoding="utf-8")
+        reason = self.decide("researcher", "gh issue comment 1 --repo example/project --body-file body.md")["reason"]
+        self.assertIn("менеджер", reason)
+        self.assertIn("здачі", reason)
+
+
+class WriteScopeTest(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.topic = self.make_topic(task="report-3")
+        self.work = self.topic / "work" / "report-3"
+        self.work.mkdir(parents=True)
+
+    def decide(self, role, event):
+        self.set_role(role, self.topic, "report-3" if role != "manager" else None)
+        if role == "manager":
+            os.environ.pop("AW_WORKDIR", None)
+            os.environ.pop("AW_TASK", None)
+        return write_scope.handle(event, coordinator.Context({}))
+
+    def test_executor_writes_only_in_workdir_delivery_and_temp(self):
+        delivery = self.topic / "records" / "report-3" / "delivery.md"
+        for event in (edit(self.work / "a.py", self.work), edit(delivery, self.work),
+                      bash("echo x > out.txt; sed -i 's/a/b/' out.txt", self.work),
+                      bash("mv draft.md ../../records/report-3/delivery.md", self.work),
+                      bash("echo x > /tmp/scratch && echo y 2>/dev/null", self.work),
+                      bash('f=$(mktemp); echo x > "$f"', self.work),
+                      bash('echo x > "$UNKNOWN_DIR/f"', self.work)):
+            self.assertIsNone(self.decide("executor", event), event)
+        for event in (edit(self.topic / "topic.md", self.work), edit(self.topic / "current" / "p.md", self.work),
+                      edit(self.topic / "records" / "report-3" / "brief.md", self.work),
+                      bash("echo x > ../../current/p.md", self.work), bash("cp a /etc/x", self.work),
+                      bash("cd ../.. && rm -rf current", self.work),
+                      bash("tee ../other/x < a", self.work), edit(self.topic / "nb.ipynb", self.topic, "NotebookEdit")):
+            self.assertEqual(self.decide("executor", event)["decision"], "deny", event)
+
+    def test_symlink_inside_workdir_to_outside_is_outside(self):
+        outside = self.topic / "current" / "page.md"
+        outside.parent.mkdir(parents=True)
+        outside.write_text("x", encoding="utf-8")
+        (self.work / "link.txt").symlink_to(outside)
+        self.assertEqual(self.decide("executor", edit(self.work / "link.txt", self.work))["decision"], "deny")
+
+    def test_manager_keeps_out_of_workdirs_and_asks_outside_topic(self):
+        self.assertIsNone(self.decide("manager", edit(self.topic / "current" / "page.md", self.topic)))
+        self.assertEqual(self.decide("manager", edit(self.work / "code.py", self.topic))["decision"], "deny")
+        self.assertEqual(self.decide("manager", bash("echo x > /opt/elsewhere.md", self.topic))["decision"], "ask")
+        self.assertIsNone(self.decide("manager", bash("echo x > " + str(self.tmp / "scratch.md"), self.topic)))
+        self.assertIsNone(self.decide("manager", bash('echo x > "$(date).md"', self.topic)))
+
+    def test_no_role_is_untouched(self):
+        os.environ.pop("AW_ROLE", None)
+        self.assertIsNone(write_scope.handle(edit("/etc/x", self.topic), coordinator.Context({})))
+
+    def test_plugin_templates_are_read_only_for_roles(self):
+        template = ROOT / "templates" / "delivery.md"
+        self.assertEqual(self.decide("executor", edit(template, self.work))["decision"], "deny")
+        in_place = bash(f"sed -i 's/a/b/' '{template}'", self.work)
+        self.assertEqual(self.decide("researcher", in_place)["decision"], "deny")
+        self.assertEqual(self.decide("manager", edit(template, self.topic))["decision"], "ask")
+
+    def test_unknown_cd_keeps_the_last_literal_directory_like_the_reference(self):
+        self.assertIsNone(self.decide("executor", bash('cd "$SOMEWHERE" && rm -rf build', self.work)))
+        self.assertIsNone(self.decide("executor", bash('cd "$SOMEWHERE" && echo x > /tmp/scratch', self.work)))
+
+    def test_glob_is_judged_by_its_directory(self):
+        self.assertIsNone(self.decide("executor", bash("rm *.log", self.work)))
+        self.assertEqual(self.decide("executor", bash("rm ../*.md", self.work))["decision"], "deny")

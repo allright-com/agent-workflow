@@ -1,0 +1,16 @@
+#!/bin/sh
+# Runs the agent-workflow CLI from the plugin copy that contains this file.
+self=$0
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+root=$(cd "$(dirname "$self")/.." && pwd -P) || exit 3
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "agent-workflow: не знайдено python3; потрібен Python 3.9 або новіший." >&2
+  exit 3
+fi
+exec python3 -I "$root/lib/agent_workflow/cli.py" "$@"

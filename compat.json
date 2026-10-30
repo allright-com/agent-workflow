@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "plugin_version": "0.1.0",
+  "claude_code": {
+    "minimum": "2.1.312",
+    "tested": [
+      "2.1.314"
+    ]
+  },
+  "python": {
+    "minimum": "3.9",
+    "tested": [
+      "3.9.25",
+      "3.14.8"
+    ]
+  },
+  "platforms": {
+    "linux": {
+      "tested": true,
+      "note": "Живі прогони з Claude Code 2.1.314; модульні тести на Python 3.9.25 і 3.14.8."
+    },
+    "darwin": {
+      "tested": false,
+      "note": "плагін на цій ОС ще не перевіряли"
+    }
+  }
+}

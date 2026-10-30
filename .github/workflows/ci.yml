@@ -1,0 +1,60 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      # macOS runs the interpreter colleagues have out of the box (Command Line Tools).
+      PY: ${{ matrix.os == 'macos-latest' && '/usr/bin/python3' || 'python3' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Python version
+        run: $PY --version
+
+      - name: Unit tests
+        run: $PY -m unittest discover -s tests -t . -v
+
+      - name: JSON files parse
+        run: git ls-files -z '*.json' | xargs -0 -n 1 $PY -m json.tool > /dev/null
+
+      - name: Wrappers parse as POSIX sh
+        run: |
+          for file in bin/*; do
+            sh -n "$file"
+          done
+
+      - name: Leak and secret scan of tree and history
+        if: runner.os == 'Linux'
+        env:
+          PRIVATE_PATTERN: ${{ vars.LEAK_PATTERN }}
+        run: |
+          # Bracketed letters keep the patterns from matching this file itself.
+          secrets='sk-an[t]-|gh[p]_|github_pa[t]_|xo[x][abp]-|AIz[a][0-9A-Za-z_-]{20}|BEGIN [A-Z ]*PRIVATE KE[Y]'
+          homes='/h[o]me/|/U[s]ers/'
+          found=0
+          for pattern in "$secrets" "$homes" ${PRIVATE_PATTERN:+"$PRIVATE_PATTERN"}; do
+            if git grep -I -n -i -P "$pattern"; then found=1; fi
+            if git log -p --format=%B | grep -n -i -P "$pattern"; then found=1; fi
+          done
+          exit $found
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Plugin and marketplace manifests validate
+        run: npx --yes @anthropic-ai/claude-code@2.1.314 plugin validate .

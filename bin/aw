@@ -1,0 +1,11 @@
+#!/bin/sh
+# Short name for agent-workflow from the same plugin copy.
+self=$0
+while [ -h "$self" ]; do
+  link=$(readlink "$self")
+  case $link in
+    /*) self=$link ;;
+    *) self=$(dirname "$self")/$link ;;
+  esac
+done
+exec "$(dirname "$self")/agent-workflow" "$@"
