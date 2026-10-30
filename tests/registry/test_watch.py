@@ -35,7 +35,7 @@ class WaitCommandTest(RegistryTestCase):
 
     def assert_alarm(self, command, covered, env=None, event=None):
         env = self.env if env is None else env
-        event = event or stop("manager-turn", message="Звіт готовий.", session_id=MANAGER,
+        event = event or stop("manager-turn", message="Перевірив записи.", session_id=MANAGER,
                               tasks=[{"id": "wait-task", "status": "running", "command": command}])
         output = io.StringIO()
         with mock.patch.dict(os.environ, env), mock.patch.object(process, "statuses", alive):
@@ -162,6 +162,6 @@ class WaitCommandTest(RegistryTestCase):
             entries = [user_prompt("Підготуй звіт", "human"), launch("wait", command, "wait"),
                        result("wait", "wait-task", "human")]
             path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n", encoding="utf-8")
-            event = stop("manager-turn", message="Звіт готовий.", session_id=MANAGER, tasks=[], transcript_path=str(path))
+            event = stop("manager-turn", message="Перевірив записи.", session_id=MANAGER, tasks=[], transcript_path=str(path))
             with self.subTest(command=command):
                 self.assert_alarm(command, index == 0, event=event)

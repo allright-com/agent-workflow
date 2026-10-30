@@ -139,6 +139,7 @@ class OperationTests(unittest.TestCase):
         self.assertIsNone(FILLER.search(brief.read_text(encoding="utf-8")))
         act = brief.with_name("acceptance.md")
         self.assertIsNone(FILLER.search(act.read_text(encoding="utf-8")))
+        self.assertIn("Готовності для людей акт не доводить", act.read_text(encoding="utf-8"))
         self.assertEqual(state_new(self.root)["code"], 0)
         state = self.root / "records/state/session.md"
         self.assertNotIn("<тека теми>", state.read_text(encoding="utf-8"))

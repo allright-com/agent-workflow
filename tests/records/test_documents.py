@@ -28,7 +28,7 @@ class DocumentTests(unittest.TestCase):
 
     def test_all_templates_require_filling(self):
         paths = sorted((REPO / "templates").glob("*.md"))
-        self.assertEqual(len(paths), 6)
+        self.assertEqual(len(paths), 7)
         for path in paths:
             with self.subTest(path=path.name):
                 self.assertEqual(check_document(path.read_text(encoding="utf-8"))["code"], 1)

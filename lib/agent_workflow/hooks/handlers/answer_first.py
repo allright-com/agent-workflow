@@ -71,6 +71,10 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
         if limit:
             context = (f"Ліміт часу на відповідь — {limit} хв від повідомлення людини: потім інструменти зупиняться, крім "
                        "фонового очікування. Спершу відповідь; записи для себе — після неї.")
+        if ctx.role == "manager":
+            reminder = ('Числа в рішенні людині — з проду або підписані "дев" / "локально"; "готово" для людей — '
+                        'лише з відповідним файлом звірки з живим, інакше для цього предмета прямо "на живому не звірено".')
+            context = (context + "\n" if context else "") + reminder
     elif source == "notification":
         kind, label = classify_notification(prompt, event.get("transcript_path") or "", state)
         context = continuation_text(label) if kind == "result" else service_text(label)

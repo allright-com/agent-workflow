@@ -117,7 +117,7 @@ class AnswerFirstTest(IsolatedTestCase):
         return answer_first.handle(event, ctx_for("UserPromptSubmit", event))
 
     def test_wait_launched_in_human_turn_continues_the_request(self):
-        self.assertIsNone(self.prompt("Підготуй звіт", "p1"))
+        self.assertIn("на живому не звірено", self.prompt("Підготуй звіт", "p1")["context"])
         entries = [user_prompt("Підготуй звіт", "p1"), launch("toolu_1", "agent-workflow wait --children", "чекаю"),
                    result("toolu_1", "b1", "p1"), final("Запустив, чекаю.")]
         self.write(entries)
