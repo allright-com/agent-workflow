@@ -1,6 +1,6 @@
 {
   "format": 1,
-  "plugin_version": "0.1.0",
+  "plugin_version": "0.2.0",
   "claude_code": {
     "minimum": "2.1.312",
     "tested": [

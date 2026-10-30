@@ -203,6 +203,6 @@ Claude Sonnet 5.5. Памʼятка — на сторінці `current/report-ch
 - Приклади — [приклад без плагіна](examples/small-task/topic.md) і
   [ручний прохід командами плагіна](examples/first-task/README.md).
 
-Версія 0.1.0: зміни — у [CHANGELOG.md](CHANGELOG.md), перевірені версії Claude Code й ОС — у [compat.json](compat.json).
+Версія 0.2.0: зміни — у [CHANGELOG.md](CHANGELOG.md), перевірені версії Claude Code й ОС — у [compat.json](compat.json).
 Питання й вади пиши в issues цього репозиторію; додай вивід `agent-workflow doctor --json` (у ньому шляхи твоєї машини —
 [переглянь перед надсиланням](docs/install.md#підтримка)).
