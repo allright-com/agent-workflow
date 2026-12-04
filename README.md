@@ -5,15 +5,17 @@
 </picture>
 </p>
 
-**agent-workflow** — фреймворк роботи з кількома агентами Claude Code. Він складається з двох наборів:
+**agent-workflow** — фреймворк роботи з агентами Claude. Він складається з трьох наборів:
 
+- **[Набір для застосунку Claude](docs/app.md)** — готова папка однієї регулярної справи й три навички для вкладки Code
+  чи Cowork у застосунку Claude на Windows і macOS, без термінала, Git і Python;
 - **[Менеджерський набір](docs/workflow.md)** — метод роботи з правилами й шаблонами: як дати агентові доручення,
   перевірити результат і продовжити роботу після перерви;
-- **[Технічний набір](docs/agent-setup.md)** — плагін Claude Code: запускає агентів у ролях і ставить запобіжники (хуки)
-  від їхніх типових помилок.
+- **[Технічний набір](docs/agent-setup.md)** — плагін Claude Code для Linux і macOS: запускає агентів у ролях і ставить
+  запобіжники (хуки) від їхніх типових помилок.
 
-Фреймворк знадобиться, коли агенти ведуть кілька робіт одночасно. Для однієї короткої задачі досить звичайної сесії
-Claude Code.
+Почати з однієї регулярної справи допоможе набір для застосунку. Менеджерський і технічний набори знадобляться, коли
+агенти ведуть кілька робіт одночасно.
 
 **[Швидкий старт →](#швидкий-старт)**
 
@@ -40,17 +42,17 @@ Claude Code.
 
 **Потрібно**
 
-- Linux або macOS (на macOS плагін ще не запускали);
+- Linux або macOS (на macOS плагін ще не запускали). На Windows цей плагін не став — візьми
+  [набір для застосунку](docs/app.md) ([чому](docs/install.md#windows));
 - Claude Code 2.1.312 або новіший;
 - `python3` 3.9 або новіший: без нього ввімкнений плагін блокує інструменти в усіх сесіях Claude Code
   ([що робити](docs/install.md#немає-python3));
-- доступ на читання до `allright-com/agent-workflow` на GitHub: SSH-ключ або `gh auth login` і `gh auth setup-git`
-  ([докладно](docs/install.md#доступ)).
+- доступ до GitHub: репозиторій публічний, SSH-ключ і `gh auth` не потрібні ([докладно](docs/install.md#доступ)).
 
 **Встановити** — у терміналі:
 
 ```sh
-claude plugin marketplace add allright-com/agent-workflow
+claude plugin marketplace add https://github.com/allright-com/agent-workflow.git
 claude plugin install agent-workflow@agent-workflow
 ~/.claude/plugins/marketplaces/agent-workflow/bin/agent-workflow setup
 ```
