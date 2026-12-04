@@ -11,15 +11,16 @@
 
 ## Windows
 
-На Windows пропусти встановлення повного плагіна `agent-workflow`. Він працює на Linux і macOS, а на Windows його хуки
-можуть заблокувати інструменти Claude. Вибери, де працюватимеш у застосунку Claude.
+На Windows пропусти встановлення повного плагіна `agent-workflow`. Він зроблений для Linux і macOS, а на Windows його
+хуки можуть заблокувати інструменти Claude. Вибери, де працюватимеш у застосунку Claude.
 
-- **Вкладка "Code".** На [GitHub](https://github.com/allright-com/agent-workflow) вибери "Code" → "Download ZIP" і
-  розпакуй архів. У новій розмові у вкладці "Code" вибери локальне середовище, натисни "Open folder…" і відкрий
-  папку `starter/` з архіву. У ній уже є інструкція та навички. [Як відкрити папку в Code](https://code.claude.com/docs/en/desktop-quickstart).
-- **Cowork.** Відкрий "Customize" → "Plugins" → "Add marketplace" і введи `allright-com/agent-workflow`.
-  У "Discover" вибери `agent-workflow-kit` і натисни "Install". Репозиторій публічний, тож SSH-ключ і `gh auth`
-  не потрібні. [Як додати маркетплейс у Cowork](https://claude.com/docs/cowork/guide/plugins#use-a-git-repository-as-a-marketplace).
+- **Вкладка "Code".** На [GitHub](https://github.com/allright-com/agent-workflow) натисни зелену кнопку "Code" →
+  "Download ZIP" і розпакуй архів. Скопіюй із нього папку `starter/` і назви копію за своєю справою. У новій розмові
+  у вкладці "Code" вибери локальне середовище, натисни "Open folder…" і відкрий саме копію: оригінал знадобиться для
+  наступних справ. У копії вже є інструкція та навички. [Як відкрити папку в Code](https://code.claude.com/docs/en/desktop-quickstart).
+- **Cowork.** Відкрий "Customize" → "Plugins" (у новішому оформленні — одразу "Plugins") → "Add marketplace" і введи
+  `allright-com/agent-workflow`. У "Discover" вибери `agent-workflow-kit` і натисни "Install". Репозиторій публічний,
+  тож SSH-ключ і `gh auth` не потрібні. [Як додати маркетплейс у Cowork](https://claude.com/docs/cowork/guide/plugins#use-a-git-repository-as-a-marketplace).
 
 Першу справу налаштуй за [посібником роботи в застосунку Claude](app.md).
 
@@ -45,8 +46,8 @@ claude plugin disable agent-workflow@agent-workflow
 
 Ці вимоги стосуються повного плагіна `agent-workflow`.
 
-- **Операційна система** — Linux або macOS. На macOS плагін ще не запускали: перевірка встановлення там покаже
-  «не перевірено».
+- **Операційна система** — Linux; macOS передбачено й перевірено модульними тестами в CI, але живцем плагін там ще не
+  запускали: перевірка встановлення там покаже «не перевірено».
 - **Claude Code** — 2.1.312 або новіший; перевірено на 2.1.314. Версію покаже `claude --version`, оновить —
   `claude update`.
 - **Python** — `python3` 3.9 або новіший у `PATH`: на ньому працюють хуки й команди. Версію покаже `python3 --version`.
