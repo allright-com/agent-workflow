@@ -86,7 +86,7 @@ class DispatcherTest(IsolatedTestCase):
     def test_version(self):
         code, out, _ = call(["--version"])
         self.assertEqual(code, 0)
-        self.assertIn("agent-workflow 0.2.0", out)
+        self.assertIn("agent-workflow 0.3.0", out)
 
 
 class StartSpawnTest(IsolatedTestCase):
@@ -208,10 +208,10 @@ class SetupTest(IsolatedTestCase):
         self.assertEqual(sorted(p.name for p in self.bin.iterdir()), ["agent-workflow", "aw"])
         env = dict(os.environ, AW_PLUGIN_ROOT="", HOME=str(self.tmp / "home with space"))
         result = subprocess.run([str(self.bin / "aw"), "--version"], capture_output=True, text=True, env=env)
-        self.assertIn("agent-workflow 0.2.0", result.stdout)
+        self.assertIn("agent-workflow 0.3.0", result.stdout)
 
     def test_launcher_prefers_installed_plugin_copy(self):
-        installed = self.tmp / "cache" / "agent-workflow" / "0.2.0"
+        installed = self.tmp / "cache" / "agent-workflow" / "0.3.0"
         (installed / "lib" / "agent_workflow").mkdir(parents=True)
         (installed / "lib" / "agent_workflow" / "cli.py").write_text("print('installed copy')\n", encoding="utf-8")
         config = self.tmp / "config"
@@ -309,13 +309,13 @@ class DoctorTest(IsolatedTestCase):
         coordinator_path.write_bytes((ROOT / "lib/agent_workflow/hooks/coordinator.py").read_bytes())
         check = doctor.check_hooks([{"id": doctor.PLUGIN_ID, "enabled": True, "installPath": str(copy)}])
         self.assertEqual(check.state, doctor.UNVERIFIED)
-        self.assertIn("версія команди 0.2.0, встановленого плагіна 0.0.9", check.detail)
+        self.assertIn("версія команди 0.3.0, встановленого плагіна 0.0.9", check.detail)
 
     def test_plugin_states(self):
         self.assertEqual(doctor.check_plugin(None).state, doctor.UNVERIFIED)
         self.assertEqual(doctor.check_plugin([]).state, doctor.UNSUPPORTED)
         self.assertEqual(doctor.check_plugin([{"id": doctor.PLUGIN_ID, "enabled": False}]).state, doctor.UNSUPPORTED)
-        listed = [{"id": doctor.PLUGIN_ID, "enabled": True, "version": "0.2.0", "scope": "user",
+        listed = [{"id": doctor.PLUGIN_ID, "enabled": True, "version": "0.3.0", "scope": "user",
                    "installPath": str(ROOT)}]
         self.assertEqual(doctor.check_plugin(listed).state, doctor.SUPPORTED)
         self.assertEqual(doctor.check_hooks(listed).state, doctor.SUPPORTED)

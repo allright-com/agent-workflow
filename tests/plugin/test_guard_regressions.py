@@ -137,7 +137,7 @@ class DoctorRegressionTest(IsolatedTestCase):
         (root / "hooks").mkdir(parents=True, exist_ok=True)
         (root / ".claude-plugin").mkdir(exist_ok=True)
         (root / "hooks/hooks.json").write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
-        (root / ".claude-plugin/plugin.json").write_text('{"version":"0.2.0"}', encoding="utf-8")
+        (root / ".claude-plugin/plugin.json").write_text('{"version":"0.3.0"}', encoding="utf-8")
         target = root / "lib/agent_workflow/hooks/coordinator.py"
         target.parent.mkdir(parents=True, exist_ok=True)
         if coordinator_exists:

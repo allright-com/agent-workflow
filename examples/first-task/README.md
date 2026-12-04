@@ -184,7 +184,7 @@ agent-workflow spawn executor --task report-1
 Без ролі, з тієї самої теки: cd ~/reports/work/report-1 && claude --resume acea722d-eb5d-4b08-a5b3-16aa9ad2d7f7
 ```
 
-У чинній збірці шлях журналу інший: `work/report-1/session-<ID сесії>.jsonl`.
+У випуску 0.3.0 журнал цієї сесії лежить у `work/report-1/session-<ID сесії>.jsonl`.
 
 ## 4. Подивись, хто працює, і дочекайся кінця
 

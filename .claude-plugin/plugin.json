@@ -1,7 +1,7 @@
 {
   "name": "agent-workflow",
   "displayName": "Фреймворк роботи з агентами",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Ролі менеджера, виконавця й дослідника для Claude Code: доручення з наперед названим доказом, приймання здач, огляд агентів і хуки, що ловлять відомі порушення меж.",
   "keywords": ["agents", "workflow", "roles", "hooks"],
   "userConfig": {
