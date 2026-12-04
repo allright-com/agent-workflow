@@ -1,12 +1,16 @@
 {
   "name": "agent-workflow",
   "owner": {"name": "agent-workflow"},
-  "description": "Маркетплейс фреймворку роботи з агентами: один плагін agent-workflow.",
+  "description": "Повний плагін для Claude Code і набір навичок для застосунку Claude.",
   "plugins": [
     {
       "name": "agent-workflow",
       "source": "./",
       "description": "Ролі менеджера, виконавця й дослідника для Claude Code: доручення з наперед названим доказом, приймання здач, огляд агентів і хуки, що ловлять відомі порушення меж."
+    },
+    {
+      "name": "agent-workflow-kit",
+      "source": "./kit"
     }
   ]
 }

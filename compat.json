@@ -23,5 +23,27 @@
       "tested": false,
       "note": "плагін на цій ОС ще не перевіряли"
     }
+  },
+  "app_surfaces": {
+    "code": {
+      "kit": {
+        "win32": {"tested": false},
+        "darwin": {"tested": false}
+      },
+      "starter": {
+        "win32": {"tested": false},
+        "darwin": {"tested": false}
+      }
+    },
+    "cowork": {
+      "kit": {
+        "win32": {"tested": false},
+        "darwin": {"tested": false}
+      },
+      "starter": {
+        "win32": {"tested": false},
+        "darwin": {"tested": false}
+      }
+    }
   }
 }

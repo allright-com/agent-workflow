@@ -58,3 +58,48 @@ jobs:
 
       - name: Plugin and marketplace manifests validate
         run: npx --yes @anthropic-ai/claude-code@2.1.314 plugin validate .
+
+      - name: Kit plugin manifest validates
+        run: npx --yes @anthropic-ai/claude-code@2.1.314 plugin validate kit
+
+  windows-kit:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Windows runner versions
+        run: |
+          Write-Output "Image: $env:ImageOS $env:ImageVersion"
+          python --version
+          git --version
+          node --version
+          python -c "import sys; print(sys.platform); assert sys.platform == 'win32'"
+
+      - name: Git Bash version
+        shell: bash
+        run: bash --version
+
+      - name: JSON files parse
+        shell: bash
+        run: git ls-files -z '*.json' | xargs -0 -n 1 python -m json.tool > /dev/null
+
+      - name: Kit plugin manifest validates
+        shell: bash
+        run: |
+          CLAUDE_CODE_GIT_BASH_PATH="$(cygpath -w "$(command -v bash.exe)")"
+          export CLAUDE_CODE_GIT_BASH_PATH
+          npx --yes @anthropic-ai/claude-code@2.1.314 plugin validate kit
+
+      - name: Kit has zero effective hooks
+        run: python -m unittest tests.kit.test_packaging.KitPackagingTest.test_zero_effective_hooks -v
+
+      - name: Kit unit tests
+        run: python -m unittest discover -s tests/kit -t . -v

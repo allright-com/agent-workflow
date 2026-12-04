@@ -118,6 +118,13 @@ def version_text() -> str:
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
+    if sys.platform == "win32":
+        sys.stderr.write(
+            f"{PROG}: повний набір працює на Linux і macOS.\n"
+            "У Windows встанови agent-workflow-kit або відкрий папку starter/ у Claude.\n"
+            "Посібник: https://github.com/allright-com/agent-workflow/blob/main/docs/app.md\n"
+        )
+        return EXIT_USAGE
     if sys.version_info < MIN_PYTHON:
         sys.stderr.write(f"{PROG}: потрібен Python {MIN_PYTHON[0]}.{MIN_PYTHON[1]} або новіший, "
                          f"а запущено {sys.version.split()[0]}.\n")

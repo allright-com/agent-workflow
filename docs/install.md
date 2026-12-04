@@ -5,14 +5,48 @@
 Докладна версія [швидкого старту](../README.md#швидкий-старт): що потрібно, як встановити й перевірити плагін, як його
 оновити, відкотити й видалити, що робити, коли щось не так, і як попросити допомоги.
 
-Зміст: [середовище](#потрібне-середовище) · [встановлення](#встановлення) · [перевірка](#перевірка) ·
+Зміст: [Windows](#windows) · [середовище](#потрібне-середовище) · [встановлення](#встановлення) · [перевірка](#перевірка) ·
 [оновлення](#оновлення) · [відкат](#відкат) · [видалення](#видалення) · [несправності](#якщо-щось-не-так) ·
 [підтримка](#підтримка)
 
+## Windows
+
+На Windows пропусти встановлення повного плагіна `agent-workflow`. Він працює на Linux і macOS, а на Windows його хуки
+можуть заблокувати інструменти Claude. Вибери, де працюватимеш у застосунку Claude.
+
+- **Вкладка "Code".** На [GitHub](https://github.com/allright-com/agent-workflow) вибери "Code" → "Download ZIP" і
+  розпакуй архів. У новій розмові у вкладці "Code" вибери локальне середовище, натисни "Open folder…" і відкрий
+  папку `starter/` з архіву. У ній уже є інструкція та навички. [Як відкрити папку в Code](https://code.claude.com/docs/en/desktop-quickstart).
+- **Cowork.** Відкрий "Customize" → "Plugins" → "Add marketplace" і введи `allright-com/agent-workflow`.
+  У "Discover" вибери `agent-workflow-kit` і натисни "Install". Репозиторій публічний, тож SSH-ключ і `gh auth`
+  не потрібні. [Як додати маркетплейс у Cowork](https://claude.com/docs/cowork/guide/plugins#use-a-git-repository-as-a-marketplace).
+
+Першу справу налаштуй за [посібником роботи в застосунку Claude](app.md).
+
+### Якщо повний плагін заблокував інструменти
+
+У локальній розмові у вкладці "Code" відкрий "+" біля поля вводу → "Plugins" → "Manage plugins". Вибери
+`agent-workflow` і натисни "Disable plugin". Якщо меню показує "Add plugins", відкрий "Customize" або "Plugins"
+у бічній панелі. Якщо плагін є в Cowork, відкрий "Customize" → "Plugins" → `agent-workflow` → "Disable plugin".
+[Керування плагінами у вкладці Code](https://code.claude.com/docs/en/desktop#install-plugins).
+
+Якщо в тебе є Claude Code у терміналі, вимкни плагін із PowerShell:
+
+```powershell
+claude plugin disable agent-workflow@agent-workflow
+```
+
+Вимкни всі увімкнені копії. Для кожної області можна повторити команду з відповідним `--scope user`,
+`--scope project` або `--scope local`. Для `project` і `local` відкрий PowerShell у папці проєкту. Якщо плагін
+обовʼязковий для організації, звернись до адміністратора. Відкрий нову розмову після вимкнення.
+[Керування плагінами з термінала](https://code.claude.com/docs/en/plugins/install#manage-plugins-from-your-shell).
+
 ## Потрібне середовище
 
+Ці вимоги стосуються повного плагіна `agent-workflow`.
+
 - **Операційна система** — Linux або macOS. На macOS плагін ще не запускали: перевірка встановлення там покаже
-  «не перевірено». Windows не підтримується.
+  «не перевірено».
 - **Claude Code** — 2.1.312 або новіший; перевірено на 2.1.314. Версію покаже `claude --version`, оновить —
   `claude update`.
 - **Python** — `python3` 3.9 або новіший у `PATH`: на ньому працюють хуки й команди. Версію покаже `python3 --version`.
@@ -22,18 +56,10 @@
 
 ### Доступ
 
-`allright-com/agent-workflow` — репозиторій організації на GitHub, і тобі потрібен доступ на читання до нього. Claude
-Code клонує його з обліковими даними git цієї машини: спершу через SSH, а якщо не вийшло — через HTTPS (так поводиться
-Claude Code 2.1.314). Тож потрібне одне з двох:
-
-- SSH-ключ, доданий на GitHub;
-- помічник облікових даних git (credential helper) для HTTPS, наприклад GitHub CLI: `gh auth login`, потім
-  `gh auth setup-git`.
-
-Перевір, що git бачить репозиторій; досить, щоб одна з двох команд надрукувала перелік гілок і тегів без помилки:
+`allright-com/agent-workflow` — публічний репозиторій на GitHub. Додавай його за HTTPS-адресою, для якої не потрібні
+SSH-ключ чи `gh auth`. Ця команда має надрукувати перелік гілок і тегів:
 
 ```sh
-git ls-remote git@github.com:allright-com/agent-workflow.git
 git ls-remote https://github.com/allright-com/agent-workflow.git
 ```
 
@@ -43,7 +69,7 @@ git ls-remote https://github.com/allright-com/agent-workflow.git
 маркетплейс, встанови плагін і команди `agent-workflow` та `aw`:
 
 ```sh
-claude plugin marketplace add allright-com/agent-workflow
+claude plugin marketplace add https://github.com/allright-com/agent-workflow.git
 claude plugin install agent-workflow@agent-workflow
 ~/.claude/plugins/marketplaces/agent-workflow/bin/agent-workflow setup
 ```
@@ -218,6 +244,8 @@ $ claude plugin marketplace remove agent-workflow
 
 ### Немає `python3`
 
+Для Windows дивись [як вимкнути повний плагін](#якщо-повний-плагін-заблокував-інструменти).
+
 Поки плагін увімкнено, Claude Code відхиляє виклики інструментів у всіх сесіях: коли хук, що перевіряє дії, не
 запустився, дію заборонено.
 Встанови Python 3.9 чи новіший (на macOS — `xcode-select --install`) або тимчасово вимкни плагін:
@@ -235,9 +263,8 @@ $ claude plugin marketplace remove agent-workflow
 
 ### Репозиторій недоступний
 
-`marketplace add` чи `update` падає, коли git на машині не має доступу до `allright-com/agent-workflow`. Перевір обидва
-шляхи, якими клонує Claude Code, — команди в розділі [«Доступ»](#доступ). Для SSH потрібен ключ, доданий на GitHub;
-для HTTPS — помічник облікових даних, наприклад `gh auth login` і `gh auth setup-git`.
+Якщо `marketplace add` чи `update` повертає помилку, перевір HTTPS-доступ командою з розділу [Доступ](#доступ).
+Коли додаєш маркетплейс у терміналі, вкажи повну HTTPS-адресу з розділу [Встановлення](#встановлення).
 
 ### Агент стоїть і чекає
 
