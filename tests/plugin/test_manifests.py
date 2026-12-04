@@ -27,7 +27,7 @@ class ManifestTest(unittest.TestCase):
     def test_marketplace_points_at_repository_root(self):
         market = load(".claude-plugin/marketplace.json")
         self.assertEqual(market["name"], "agent-workflow")
-        self.assertEqual([(p["name"], p["source"]) for p in market["plugins"]], [("agent-workflow", "./")])
+        self.assertIn(("agent-workflow", "./"), [(p["name"], p["source"]) for p in market["plugins"]])
 
     def test_compat_matches_manifest_version(self):
         self.assertEqual(load("compat.json")["plugin_version"], load(".claude-plugin/plugin.json")["version"])

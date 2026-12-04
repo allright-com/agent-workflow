@@ -5,6 +5,7 @@ import sys
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+from textwrap import dedent
 from unittest.mock import patch
 
 from lib.agent_workflow import cli
@@ -15,6 +16,7 @@ KIT_MANIFEST = KIT / ".claude-plugin" / "plugin.json"
 MARKETPLACE = ROOT / ".claude-plugin" / "marketplace.json"
 KIT_SKILLS = KIT / "skills"
 STARTER_SKILLS = ROOT / "starter" / ".claude" / "skills"
+SKILL_FIELD = re.compile(r"(?m)^([^\s:#]+)[ \t]*:[ \t]*([^\n]*)\n((?:[ \t]+[^\n]*\n)*)")
 
 
 def load_json(path):
@@ -66,21 +68,43 @@ class KitPackagingTest(unittest.TestCase):
             self.skipTest("Немає kit/skills, навички додаються окремо")
         skills = sorted(KIT_SKILLS.glob("*/SKILL.md"))
         self.assertEqual({skill.parent.name for skill in skills},
-                         {"set-up-task", "check-result", "update-journal"})
+                         {"organize-work", "verify-result", "work-journal"})
         for skill in skills:
             with self.subTest(skill=skill.parent.name):
                 header = self.frontmatter(skill)
-                names = re.findall(r"(?m)^name:[ \t]*([^\n]+)", header)
-                self.assertEqual([name.strip().strip("'\"") for name in names], [skill.parent.name])
-                descriptions = re.findall(r"(?m)^description:[ \t]*([^\n]*)\n((?:[ \t]+[^\n]*\n)*)", header)
-                self.assertEqual(len(descriptions), 1)
-                first_line, continuation = descriptions[0]
-                value = first_line.strip()
-                if not value or value.startswith(("|", ">")):
-                    value = continuation.strip()
-                self.assertNotIn(value.lower(), {"null", "~"})
-                self.assertFalse(value.startswith("#"))
-                self.assertTrue(value.strip("'\"").strip(), "description порожній")
+                fields = SKILL_FIELD.findall(header)
+                self.assertCountEqual([key for key, _, _ in fields], ["name", "description"])
+                self.assertNotRegex(SKILL_FIELD.sub("", header), r"(?m)^[ \t]*[^\s#]")
+                metadata = {key: self.skill_value(value, continuation) for key, value, continuation in fields}
+
+                name = metadata["name"]
+                self.assertLessEqual(len(name), 64)
+                self.assertRegex(name, r"\A[a-z0-9]+(?:-[a-z0-9]+)*\Z")
+                self.assertNotRegex(name, r"claude|anthropic")
+                self.assertEqual(name, skill.parent.name)
+
+                description = metadata["description"]
+                self.assertTrue(description.strip(), "description порожній")
+                self.assertLessEqual(len(description), 200, "description має містити щонайбільше 200 знаків")
+
+    def skill_value(self, first_line, continuation):
+        value = first_line.strip()
+        if value.startswith(("|", ">")):
+            return dedent(continuation).strip()
+        lines = [value, *(line.strip() for line in continuation.splitlines())]
+        value = " ".join(line for line in lines if line and not line.startswith("#"))
+        if value.startswith('"'):
+            decoded, end = json.JSONDecoder().raw_decode(value)
+            self.assertRegex(value[end:], r"\A(?:[ \t]+#.*)?\Z")
+            return decoded
+        if value.startswith("'"):
+            match = re.fullmatch(r"'((?:''|[^'])*)'(?:[ \t]+#.*)?", value)
+            self.assertIsNotNone(match, "Незакритий рядок у заголовку навички")
+            return match.group(1).replace("''", "'")
+        value = re.split(r"(?:^|[ \t]+)#", value, maxsplit=1)[0].rstrip()
+        self.assertNotIn(value.lower(), {"null", "~"})
+        self.assertNotRegex(value, r"\A(?:\[|\{|&|\*|!)|:(?:[ \t]|\Z)")
+        return value
 
     def frontmatter(self, skill):
         text = skill.read_text(encoding="utf-8-sig")
