@@ -22,22 +22,32 @@
 треба. Вкладка Code є на платних планах.
 
 **2. Плагін `agent-workflow-kit` у Cowork або Code.** Плагін ставить ці навички в застосунок одним пакетом. У Cowork
-відкрий «Customize» → «Plugins», додай маркетплейс (список плагінів) `allright-com/agent-workflow` і встанови з нього
-`agent-workflow-kit`. Інструкцію папки підключи так: створи проєкт із папки `starter/` («Projects» → «+» → «Use an
+відкрий «Customize» → «Plugins» (у новішому оформленні пункт «Customize» зветься «Plugins» —
+[одна сторінка «Plugins»](https://support.claude.com/en/articles/17740565-manage-plugins-skills-and-connectors-from-one-plugins-page)),
+додай маркетплейс (список плагінів) `allright-com/agent-workflow` і встанови з нього `agent-workflow-kit`. Інструкцію папки підключи так: створи проєкт із папки `starter/` («Projects» → «+» → «Use an
 existing folder»), а коли Cowork попросить файл з описом проєкту, вибери `CLAUDE.md`. У вкладці Code плагін ставлять
 через меню «+» → «Plugins» (назва пункту може відрізнятися); він знадобиться, якщо працюєш не в папці `starter/`.
 Кроки з поясненнями описано в [розділі 15 посібника](../docs/app.md#15-cowork).
 
 **3. ZIP навички у звичайному чаті.** Візьми папку навички з `kit/skills/`, наприклад `organize-work`, і стисни її в
 ZIP: у Windows клацни на папці правою кнопкою миші й вибери стиснення в ZIP (назва пункту залежить від версії Windows).
-Усередині ZIP має лежати сама папка навички, а не окремі файли. Завантаж ZIP: «Customize» → «Skills» → «+» → «Create
-skill» → «Upload a skill»; якщо навичка зʼявилась вимкненою, увімкни її перемикачем. Так само — для двох інших навичок. Навички в чаті працюють, коли в
-«Settings» → «Capabilities» ввімкнено створення файлів («Create and edit files», раніше «Code execution and file
-creation»). У чаті навички дають інструкцію й журнал повним текстом, а зберігаєш їх у проєкті ти. Кроки з поясненнями
-описано в [розділі 14 посібника](../docs/app.md#14-без-вкладки-code-чат-і-проєкт).
+Усередині ZIP має лежати сама папка навички, а не окремі файли: один ZIP — одна навичка. Завантаж ZIP: «Customize» →
+«Skills» → «+» → «Create skill» → «Upload a skill»
+([навички в чаті](https://support.claude.com/en/articles/12512180-use-skills-in-claude)); якщо навичка зʼявилась
+вимкненою, увімкни її перемикачем. Так само — для двох інших навичок. У новішому оформленні навички лежать на сторінці
+«Plugins»; як там завантажити навичку з ZIP, довідка не каже. Навички в чаті працюють, коли в «Settings» →
+«Capabilities» ввімкнено створення файлів («Create and edit files», раніше «Code execution and file creation»). У чаті
+навички дають інструкцію й журнал повним текстом, а зберігаєш їх у проєкті ти. Кроки з поясненнями описано в
+[розділі 14 посібника](../docs/app.md#14-без-вкладки-code-чат-і-проєкт).
 
-На планах Team і Enterprise власник організації в Claude (роль Owner) може дати навички чи плагін усім колегам
-одразу: «Organization settings» → «Plugins & skills».
+На планах Team і Enterprise власник організації в Claude (роль Owner) може дати навички усім колегам одразу:
+«Organization settings» → «Plugins & skills». Спершу на вкладці «Policy» має бути ввімкнено «Cloud code execution and
+file creation» і «Skills»; далі або три ZIP по одному («Add» → «Upload a skill»), або плагін `agent-workflow-kit`
+одним ZIP із вмістом папки `kit` («Add» → «Upload a plugin»)
+([навички для організації](https://support.claude.com/en/articles/13119606-provision-and-manage-skills-for-your-organization),
+[плагіни для організації](https://support.claude.com/en/articles/13837433-manage-plugins-for-your-organization)).
+Перш ніж покладатися на роздану навичку, перевір її у звичайному робочому акаунті на малій задачі з відомим
+результатом.
 
 > **На Windows став лише `agent-workflow-kit`.** Повний плагін `agent-workflow` з того самого маркетплейсу зроблено
 > для Linux і macOS: на Windows він не працює й може заблокувати Claude.
