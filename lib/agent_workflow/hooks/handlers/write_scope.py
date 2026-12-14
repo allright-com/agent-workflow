@@ -1,8 +1,9 @@
 """Where each role may write: executors and researchers stay in their workdir, the manager in its topic.
 
 Covered: Write, Edit, NotebookEdit, and literal targets in Bash — redirections, tee, sed -i and perl -i,
-cp, mv, install, ln, rm, rmdir, touch, mkdir, truncate, dd of= and Git destinations. Unresolved syntax and
-computed targets pass through, matching the reference workspace hook, except unresolved clone destinations.
+cp, mv, install, ln, rm, rmdir, touch, mkdir, truncate, dd of= and Git destinations, also inside scripts a
+shell reads from a here-document. Unresolved syntax and computed targets pass through, matching the
+reference workspace hook, except unresolved clone destinations.
 """
 from __future__ import annotations
 
@@ -76,13 +77,15 @@ def verdict(ctx, targets: Iterable) -> Optional[dict]:
         if target is None:
             continue
         decision = decide(ctx, target)
+        # Name the file the kernel would reach: `..` and links make the typed path misleading.
+        shown = str(real(target))
         if push and decision:
-            pushes.append(str(target))
+            pushes.append(shown)
             continue
         if decision == "deny":
-            outside.append(str(target))
+            outside.append(shown)
         elif decision == "ask":
-            asks.append(str(target))
+            asks.append(shown)
     if pushes:
         return {"decision": "deny", "reason": (
             "Локальний git push поза межею ролі заборонено. Ціль: " + ", ".join(sorted(set(pushes))) +
@@ -112,16 +115,19 @@ def decide(ctx, target: Path) -> Optional[str]:
         if not in_topic:
             return "ask"
         return None
-    allowed: List[Path] = []
-    if ctx.workdir is not None:
-        allowed.append(ctx.workdir)
-    if topic is not None and ctx.task:
-        allowed.append(topic / "records" / ctx.task / "delivery.md")
-    state_file = executor_state_file(ctx)
-    if state_file is not None and within(target, state_file):
-        if real(target) == real(topic) / state_file.relative_to(topic):
+    if ctx.workdir is not None and within(target, ctx.workdir):
+        return None
+    # A link at the file or at its record directory must not lend this right to another file.
+    for own in (delivery_file(ctx), executor_state_file(ctx)):
+        if own is not None and real(target) == real(topic) / own.relative_to(topic):
             return None
-    return None if within_any(target, allowed) else "deny"
+    return "deny"
+
+
+def delivery_file(ctx) -> Optional[Path]:
+    if ctx.topic_root is not None and ctx.task:
+        return ctx.topic_root / "records" / ctx.task / "delivery.md"
+    return None
 
 
 def executor_state_file(ctx) -> Optional[Path]:
@@ -152,13 +158,18 @@ def deny_text(ctx, targets: List[str]) -> str:
 
 def bash_targets(command: str, cwd: Path) -> Iterable:
     for simple in shell.commands(command, cwd):
-        for operator, word in simple.redirects:
-            if shell.writes_file(operator, word):
-                yield shell.resolve(shell.expand(word, simple.redirect_variables), simple.redirect_cwd)
-        for word in command_targets(simple):
-            yield shell.resolve(shell.expand(word, simple.variables), simple.cwd)
+        yield from file_targets(simple)
         if simple.program == "git":
             yield from git_targets(simple)
+
+
+def file_targets(simple: shell.Simple) -> Iterable[Optional[Path]]:
+    """Files one command writes through redirections and its own operands; None marks a computed target."""
+    for operator, word in simple.redirects:
+        if shell.writes_file(operator, word):
+            yield shell.resolve(shell.expand(word, simple.redirect_variables), simple.redirect_cwd)
+    for word in command_targets(simple):
+        yield shell.resolve(shell.expand(word, simple.variables), simple.cwd)
 
 
 def git_targets(simple: shell.Simple) -> Iterable:
@@ -212,6 +223,14 @@ def git_targets(simple: shell.Simple) -> Iterable:
                        rest[position + 1] if arg == "--output" and position + 1 < len(rest) else None)
         if destination:
             yield resolve(destination)
+    if not git_readonly(subcommand, rest):
+        yield from targets
+        if subcommand == "push":
+            yield from git_push_targets(rest, cwd, git_dir, variables)
+
+
+def git_readonly(subcommand: str, rest: List[str]) -> bool:
+    """The reference's read-only forms: they change neither files nor refs."""
     readonly = subcommand in GIT_READS
     if subcommand in {"branch", "tag"}:
         readonly = git_ref_readonly(subcommand, rest)
@@ -232,10 +251,7 @@ def git_targets(simple: shell.Simple) -> Iterable:
         arg in {"--stat", "--numstat", "--summary", "--check"} or not arg.startswith("-") for arg in rest
     ):
         readonly = any(arg in {"--stat", "--numstat", "--summary", "--check"} for arg in rest)
-    if not readonly:
-        yield from targets
-        if subcommand == "push":
-            yield from git_push_targets(rest, cwd, git_dir, variables)
+    return readonly
 
 
 def git_clone_directory(source: str, bare: bool, cwd: Path) -> Optional[str]:
@@ -614,6 +630,7 @@ def push_addresses(addresses, entries, explicit_pushurl=False):
 
 
 def git_push_targets(args, cwd, explicit, variables):
+    cwd = Path(os.path.abspath(cwd))  # Repository discovery walks the folded parents, as before.
     repository, operands, index, options = None, [], 0, True
     while index < len(args):
         arg = args[index]
@@ -669,4 +686,4 @@ def git_push_targets(args, cwd, explicit, variables):
         if address == "~" or address.startswith("~/"):
             address = str(Path.home()) + address[1:]
         target = Path(address)
-        yield PushTarget(Path(os.path.abspath(target if target.is_absolute() else root / target)))
+        yield PushTarget(target if target.is_absolute() else root / target)

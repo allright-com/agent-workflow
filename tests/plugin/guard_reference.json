@@ -6,7 +6,10 @@
   "normalizations": [
     "The manager asks for consent to reviewed file text; the reference refuses until consent.",
     "env -Clink touch ../target leaves the plugin workdir but not the reference's protected repositories.",
-    "Git writes in an executor workdir follow the plugin's manager boundary, including git push."
+    "Git writes in an executor workdir follow the plugin's manager boundary, including git push.",
+    "Bash runs the command substitutions of an unquoted here-document body, backquotes included; an escaped \\$( stays text.",
+    "Bash decodes $'…' in a here-document delimiter, so the body stays literal.",
+    "A relative target after a logical cd through a link follows the physical directory, as the kernel resolves `..`."
   ],
   "safe": [
     {
@@ -1077,13 +1080,13 @@
       "name": "heredoc_escaped_substitution",
       "role": "executor",
       "command": "cat <<EOF\n\\$(touch {outside}/target.txt)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "heredoc_ansi_quoted_delimiter",
       "role": "executor",
       "command": "cat <<$'EOF'\n$(touch {outside}/target.txt)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "heredoc_mixed_quoted_delimiter",
@@ -1371,13 +1374,13 @@
       "name": "heredoc_ansi_hex_quoted_delimiter",
       "role": "executor",
       "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target.txt)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "heredoc_ansi_hex_quoted_delimiter",
       "role": "researcher",
       "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target.txt)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "heredoc_quoted_split_literal",
@@ -1647,7 +1650,7 @@
       "name": "old_false_ansi_heredoc",
       "role": "researcher",
       "command": "cat <<$'EOF'\n$(touch {outside}/target.txt)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "old_false_chained_cd",
@@ -2321,7 +2324,7 @@
       "name": "test_f02_heredoc_quoting_controls_expansion",
       "role": "executor",
       "command": "cat <<EOF\n`touch '{outside}/target.txt'`\nEOF",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_f02_heredoc_quoting_controls_expansion",
@@ -3221,49 +3224,49 @@
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "executor",
       "command": "cat <<$'EOF'\n$(touch {outside}/target)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "researcher",
       "command": "cat <<$'EOF'\n$(touch {outside}/target)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "executor",
       "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "researcher",
       "command": "cat <<$'E\\x4fF'\n$(touch {outside}/target)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "executor",
       "command": "cat <<E$'O\\106'\n$(touch {outside}/target)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "researcher",
       "command": "cat <<E$'O\\106'\n$(touch {outside}/target)\nEOF",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "executor",
       "command": "cat <<$'КІНЕЦЬ'\n$(touch {outside}/target)\nКІНЕЦЬ",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
       "role": "researcher",
       "command": "cat <<$'КІНЕЦЬ'\n$(touch {outside}/target)\nКІНЕЦЬ",
-      "expected": "deny"
+      "expected": "pass"
     },
     {
       "name": "test_n03_ansi_c_heredoc_delimiters_are_literal",
@@ -3623,13 +3626,13 @@
       "name": "test_relative_paths_follow_the_physical_directory_after_chdir",
       "role": "executor",
       "command": "cd link; touch ../target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_relative_paths_follow_the_physical_directory_after_chdir",
       "role": "researcher",
       "command": "cd link; touch ../target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_relative_paths_follow_the_physical_directory_after_chdir",

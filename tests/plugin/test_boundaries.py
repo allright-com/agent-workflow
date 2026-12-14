@@ -29,9 +29,21 @@ class ShellTest(IsolatedTestCase):
         heredoc = "cat > f <<'EOF'\ngit push\n> /etc/x\nEOF\necho ok"
         self.assertEqual(self.names(heredoc), [("cat", []), ("echo", ["ok"])])
 
+    def test_line_continuations_respect_shell_quotes(self):
+        continuation = "\\\n"
+        command = f"""pri{continuation}ntf "one{continuation}two" 'three{continuation}four'"""
+        self.assertEqual(self.names(command), [("printf", ["onetwo", "three" + continuation + "four"])])
+
     def test_nested_shell_and_substitution(self):
         self.assertIn(("git", ["push"]), self.names("bash -c 'git push'"))
         self.assertIn(("git", ["push"]), self.names("echo $(git push)"))
+
+    def test_shell_options_come_before_the_script_source(self):
+        for command in ("bash -o pipefail -c 'git push'", "bash -c -e 'git push'",
+                        "bash -eo pipefail <<'EOF'\ngit push\nEOF", "sh -s -- first <<'EOF'\ngit push\nEOF"):
+            with self.subTest(command=command):
+                self.assertIn(("git", ["push"]), self.names(command))
+        self.assertNotIn(("git", ["push"]), self.names("bash --rcfile rc script.sh <<'EOF'\ngit push\nEOF"))
 
     def test_cd_changes_cwd_and_subshell_restores_it(self):
         simples = shell.commands("cd sub && touch a; (cd /x && touch b); touch c", Path("/w"), {})
@@ -158,6 +170,82 @@ class WriteScopeTest(IsolatedTestCase):
         self.assertEqual(self.decide("executor", bash(command + "touch topic.md", self.topic))["decision"], "deny")
         substituted = "cat <<EOF > records/report-3/delivery.md\n$(touch topic.md)\nEOF"
         self.assertEqual(self.decide("executor", bash(substituted, self.topic))["decision"], "deny")
+
+    def test_heredoc_scripts_follow_the_shells_standard_input(self):
+        body = "\ntouch topic.md\nEOF\n"
+        for header in ("bash <<'EOF'", "sh <<EOF", "zsh <<'EOF'", "dash <<'EOF'",
+                       "/bin/bash <<'EOF'", "env bash -s <<'EOF'", "cat <<'EOF' | bash",
+                       "cat <<'EOF' | tee work/report-3/copy.txt | /bin/bash -s"):
+            with self.subTest(header=header):
+                result = self.decide("executor", bash(header + body, self.topic))
+                self.assertEqual(result and result["decision"], "deny")
+        for header in ("cat <<'EOF'", "cat <<EOF", "tee work/report-3/copy.txt <<'EOF'",
+                       "bash script.sh <<'EOF'", "bash -c 'printf ok' <<'EOF'",
+                       "bash 3<<'EOF'", "cat <<'EOF' | bash < work/report-3/script.sh"):
+            with self.subTest(header=header):
+                self.assertIsNone(self.decide("executor", bash(header + body, self.topic)))
+
+    def test_here_string_read_by_a_shell_is_a_script(self):
+        self.assertEqual(self.decide("executor", bash("bash <<< 'touch topic.md'", self.topic))["decision"], "deny")
+        self.assertIsNone(self.decide("executor", bash("cat <<< 'touch topic.md'", self.topic)))
+
+    def test_complete_lines_before_an_unclosed_quote_are_checked(self):
+        # Bash runs every line it parsed before the one with the unmatched quote.
+        result = self.decide("executor", bash("touch topic.md\necho It's done", self.topic))
+        self.assertEqual(result and result["decision"], "deny")
+        self.assertIsNone(self.decide("executor", bash("echo It's done\ntouch topic.md", self.topic)))
+
+    def test_unquoted_heredoc_checks_header_and_substitutions_independently(self):
+        delivery = "records/report-3/delivery.md"
+        for target, body, expected in (
+            ("topic.md", "It's $(printf ok)", "deny"),
+            (delivery, "It's $(printf ok)", None),
+            (delivery, "It's $(touch topic.md)", "deny"),
+            (delivery, "It's `touch topic.md`", "deny"),
+            (delivery, r"It's \$(touch topic.md)", None),
+            (delivery, "It's $\\\n(touch topic.md)", "deny"),
+        ):
+            with self.subTest(target=target, body=body):
+                command = f"cat <<EOF > {target}\n{body}\nEOF\n"
+                result = self.decide("executor", bash(command, self.topic))
+                self.assertEqual(result and result["decision"], expected)
+
+    def test_delivery_and_state_reject_links_to_other_physical_files(self):
+        record = self.topic / "records" / "report-3"
+        delivery = record / "delivery.md"
+        state = self.topic / "records" / "state" / "report-3.md"
+        state.parent.mkdir()
+        for file in (delivery, state):
+            command = f"cat > {file.relative_to(self.topic)} <<'EOF'\ntouch topic.md\nEOF\n"
+            self.assertIsNone(self.decide("executor", bash(command, self.topic)))
+
+        delivery.symlink_to(record / "brief.md")
+        state.symlink_to(self.work / "notes.md")
+        for file in (delivery, state):
+            for event in (edit(file, self.topic), bash(f"printf data > {file.relative_to(self.topic)}", self.topic)):
+                with self.subTest(path=file.name, tool=event["tool_name"]):
+                    self.assertEqual(self.decide("executor", event)["decision"], "deny")
+
+    def test_delivery_rejects_a_link_in_the_record_directory(self):
+        record = self.topic / "records" / "report-3"
+        relocated = self.topic / "records" / "other"
+        record.rename(relocated)
+        record.symlink_to(relocated, target_is_directory=True)
+        file = "records/report-3/delivery.md"
+        for event in (edit(file, self.topic), bash(f"printf data > {file}", self.topic)):
+            with self.subTest(tool=event["tool_name"]):
+                result = self.decide("executor", event)
+                self.assertEqual(result and result["decision"], "deny")
+
+    def test_parent_steps_are_resolved_after_links_for_file_targets(self):
+        record = self.topic / "records" / "report-3"
+        (self.work / "reports").symlink_to(record, target_is_directory=True)
+        for event in (edit("reports/../report-3/brief.md", self.work),
+                      bash("printf data > reports/../report-3/brief.md", self.work)):
+            with self.subTest(tool=event["tool_name"]):
+                result = self.decide("executor", event)
+                self.assertEqual(result and result["decision"], "deny")
+        self.assertIsNone(self.decide("executor", bash("printf data > local/../note.md", self.work)))
 
     def test_only_the_executor_task_state_file_is_writable(self):
         directory = self.topic / "records" / "state"
