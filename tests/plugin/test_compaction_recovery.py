@@ -110,6 +110,15 @@ class RereadTest(CompactionCase):
         self.assertEqual(self.pre(), {})
         self.assertFalse(marker.exists())
 
+    def test_connector_allow_waits_for_the_brief_reread(self):
+        tool = "mcp__sample__update_item"
+        os.environ["CLAUDE_PLUGIN_OPTION_MCP_ALLOW"] = tool
+        self.assertEqual(self.pre(tool, {}).get("permissionDecision"), "allow")
+        self.arm()
+        self.denied(tool, {})
+        self.append(self.use("Read", "brief", {"file_path": str(self.brief)}), self.result("brief"))
+        self.assertEqual(self.pre(tool, {}).get("permissionDecision"), "allow")
+
     def test_standalone_cat_can_read_but_other_shell_commands_keep_waiting(self):
         marker = self.arm()
         command = f"cat -- {shlex.quote(str(self.brief))}"
@@ -120,7 +129,7 @@ class RereadTest(CompactionCase):
         self.append(self.use("Bash", "cat", {"command": command}))
         self.denied()
         self.append(self.result("cat"))
-        self.assertEqual(self.pre("mcp__sample__get", {}), {})
+        self.assertEqual(self.pre("mcp__sample__get", {}).get("permissionDecision"), "allow")
         self.assertFalse(marker.exists())
 
     def test_subagent_can_share_the_parent_session_id_without_the_card_or_denial(self):
