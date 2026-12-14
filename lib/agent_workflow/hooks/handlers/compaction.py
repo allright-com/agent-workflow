@@ -56,7 +56,7 @@ def handle(event: dict, ctx) -> Optional[dict]:
     words = recent_human_words(event.get("transcript_path"), int(ctx.config["compact_human_messages"]))
     reviews = ""
     if ctx.role == "manager" and ctx.topic_root is not None and not event.get("agent_id"):
-        reviews = fit_reviews(open_reviews(ctx.topic_root), budget // 2 if words else budget)
+        reviews = fit_reviews(ctx.topic_root, budget // 2 if words else budget)
         if reviews:
             budget -= len(reviews) + 2
 
@@ -119,8 +119,10 @@ def has_closure_pointer(value: str) -> bool:
     return False
 
 
-def open_reviews(topic: Path):
+def scan_reviews(topic: Path):
     reviews = []
+    has_closed = False
+    incomplete = False
     for brief in sorted((topic / "records").glob("*/brief.md")):
         if not paths.valid_task_id(brief.parent.name):
             continue
@@ -128,9 +130,11 @@ def open_reviews(topic: Path):
             raw, _ = read_bytes(brief)
             body = raw.decode("utf-8")
         except (OSError, UnicodeError, RecordError):
+            incomplete = True
             continue
         for number, fields in review_sections(body):
             if has_closure_pointer(fields.get("Закрито", "")):
+                has_closed = True
                 continue
             details = []
             for label in REVIEW_FIELDS:
@@ -139,12 +143,14 @@ def open_reviews(topic: Path):
                     value = value[:FIELD_LIMIT - 1].rstrip() + "…"
                 details.append(f"{label}: {value}")
             reviews.append((f"{brief.relative_to(topic)}:{number}", " · ".join(details)))
-    return reviews
+    return reviews, has_closed and not incomplete
 
 
-def fit_reviews(reviews: list, budget: int) -> str:
+def fit_reviews(topic: Path, budget: int) -> str:
+    reviews, has_closed = scan_reviews(topic)
     if not reviews:
-        return ""
+        closed = "Відкритих зауважень ревʼю немає."
+        return closed if has_closed and len(closed) <= budget else ""
     header = "Відкриті зауваження ревʼю:"
     text = header
     for index, (source, details) in enumerate(reviews):

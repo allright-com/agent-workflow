@@ -271,6 +271,18 @@ class RecoveryTest(CompactionCase):
                                       encoding="utf-8")
                 self.assertEqual("duplicate rows" in self.compact(), open_review)
 
+    def test_after_compact_reports_when_the_last_review_finding_is_closed(self):
+        closed = "Відкритих зауважень ревʼю немає"
+        self.assertNotIn(closed, self.compact())
+        review = finding("review.md", "duplicate rows", "one report")
+        self.brief.write_text(review, encoding="utf-8")
+        self.assertIn("duplicate rows", self.compact())
+        with self.brief.open("a", encoding="utf-8") as stream:
+            stream.write("Закрито: [доказ](checks.md)\n")
+        restored = self.compact()
+        self.assertIn(closed, restored)
+        self.assertNotIn("duplicate rows", restored)
+
     def test_tight_cap_keeps_review_and_saved_message_pointers(self):
         os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
         self.brief.write_text(finding("review.md", "duplicate rows", "current report"), encoding="utf-8")
