@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from agent_workflow.hooks import shell
-from agent_workflow.hooks.handlers.write_scope import GIT_READS
+from agent_workflow.hooks.handlers.write_scope import GIT_READS, file_targets, real
 
 EVENTS = ("PreToolUse",)
 ORDER = 10
@@ -75,6 +75,14 @@ COMMIT_VALUE_OPTIONS = COMMIT_FILE_OPTIONS | COMMIT_REUSE_OPTIONS | {
     "--message", "--trailer", "--author", "--date", "--cleanup", "--fixup", "--squash",
     "--unified", "--inter-hunk-context", "--pathspec-from-file",
 }
+# Git accepts any unambiguous prefix of these (git 2.56 `git commit -h`), so `--mess=` is `--message=`.
+COMMIT_LONG_OPTIONS = (
+    "--ahead-behind --all --allow-empty --allow-empty-message --amend --author --branch --cleanup --date "
+    "--dry-run --edit --file --fixup --gpg-sign --include --inter-hunk-context --interactive --long --message "
+    "--no-post-rewrite --no-verify --null --only --patch --pathspec-file-nul --pathspec-from-file --porcelain "
+    "--post-rewrite --quiet --reedit-message --reset-author --reuse-message --short --signoff --squash "
+    "--status --template --trailer --unified --untracked-files --verbose --verify"
+).split()
 PUSH_FLAGS = ("all atomic branches delete dry-run follow-tags force force-if-includes force-with-lease "
               "ipv4 ipv6 mirror porcelain progress prune quiet set-upstream signed tags thin verbose verify").split()
 PUSH_VALUE_OPTIONS = ["repo=", "exec=", "receive-pack=", "push-option=", "recurse-submodules="]
@@ -82,6 +90,8 @@ PUSH_CONFIG_PATTERN = (r"^(branch\..*\.(remote|pushremote)|remote\.(pushdefault|
                        r"push\.(default|recursesubmodules)|submodule\.recurse|remotes\..*)$")
 PUSH_UNKNOWN = ("Не вдалося визначити, які коміти надішле `git push`, і звірити `commit_author`. "
                 "Запусти пуш окремим викликом Bash із явним джерелом, наприклад `git push origin HEAD`.")
+MESSAGE_REWRITTEN = ("Файл повідомлення `{}` змінюється в цьому ж виклику, тож `Co-Authored-By` не перевірити "
+                     "до запису. Запиши файл окремим викликом Bash, а `git commit` запусти наступним.")
 
 
 def git_command(args, cwd):
@@ -102,6 +112,13 @@ def git_command(args, cwd):
     return args[:index], verb, args[index + 1:], cwd
 
 
+def commit_long_option(flag):
+    if flag in COMMIT_LONG_OPTIONS:
+        return flag
+    matches = [option for option in COMMIT_LONG_OPTIONS if option.startswith(flag)]
+    return matches[0] if len(matches) == 1 else flag
+
+
 def commit_message_options(args):
     pending = iter(args)
     for arg in pending:
@@ -109,6 +126,7 @@ def commit_message_options(args):
             return
         if arg.startswith("--"):
             flag, equals, value = arg.partition("=")
+            flag = commit_long_option(flag)
             if flag in COMMIT_VALUE_OPTIONS:
                 yield flag, value if equals else next(pending, "")
         elif arg.startswith("-"):
@@ -260,13 +278,22 @@ def attribution_refusal(command, cwd, config):
     try:
         commands = shell.commands(command, cwd)
     except ValueError:
-        return None  # Commands with invalid quoting cannot run as written.
-    changed_repository = False
+        return None  # Bash runs nothing when the first line has invalid quoting.
+    if not any(simple.program == "git" for simple in commands):
+        return None
+    changed_repository, written = False, set()
     for simple in commands:
+        targets = {real(target) for target in file_targets(simple) if target is not None}
         if simple.program != "git":
+            written |= targets
             continue
         prefix, verb, args, message_cwd = git_command(simple.args, simple.cwd)
         if verb == "commit" and check_message:
+            # The hook reads the file now; a write earlier in this call would change what Git reads.
+            for flag, value in commit_message_options(args):
+                if flag in COMMIT_FILE_OPTIONS and value not in {"", "-"} and \
+                        real(message_cwd / value) in written | targets:
+                    return MESSAGE_REWRITTEN.format(value)
             try:
                 if commit_has_co_author(simple, prefix, args, message_cwd):
                     return ("Коміт із `Co-Authored-By` відхилено. Прибери цей трейлер. "
@@ -285,6 +312,7 @@ def attribution_refusal(command, cwd, config):
                 return refusal
         if verb and verb not in GIT_READS and verb not in {"add", "push"}:
             changed_repository = True
+        written |= targets
     return None
 
 

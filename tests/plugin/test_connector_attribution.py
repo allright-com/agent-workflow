@@ -172,6 +172,45 @@ class CommitMessageGuardTest(HookCase):
             self.assertEqual(answer.get("permissionDecision"), "deny")
             self.assertIn("Не вдалося прочитати повідомлення", answer["permissionDecisionReason"])
 
+    def test_commit_arguments_follow_bash_quoting_and_git_option_abbreviations(self):
+        trailer = "Co-Authored-By: Sam River <sam@example.test>"
+        message = shlex.quote("Update items\n\n" + trailer)
+        for command in (
+            f"git \\\n  commit -m {message}",
+            f"git com\\\nmit -m {message}",
+            f'git commit -m "Update items\n\nCo-Au\\\nthored-By: Sam River <sam@example.test>"',
+            f"git commit -m $'Update items\\n\\n{trailer}'",
+            f"git commit --mess={message}",
+            f"git commit -m 'Update items' --tra {shlex.quote(trailer)}",
+            f"bash <<'EOF'\ngit commit -m {message}\nEOF",
+        ):
+            with self.subTest(command=command):
+                answer = self.bash(command)
+                self.assertEqual(answer.get("permissionDecision"), "deny")
+                self.assertIn("allow_co_authored_by", answer["permissionDecisionReason"])
+        self.assertEqual(self.bash(r"git commit -m $'Update items\n\nAssisted-by: Claude Code'"), {})
+
+    def test_message_file_written_in_the_same_call_requires_a_separate_call(self):
+        self.message.write_text("Update items\n", encoding="utf-8")
+        file = shlex.quote(self.message.name)
+        alias = self.tmp / "alias.txt"
+        alias.symlink_to(self.message)
+        for command in (
+            f"printf 'New message' > {file} && git commit -F {file}",
+            f"printf 'New message' >> {file} && git commit -F {file}",
+            f"printf 'New message' | tee {file}; git commit --file={file}",
+            f"cat <<'EOF' > {file}\nNew message\nEOF\ngit commit -F {file}",
+            f"tee alias.txt <<'EOF'\nNew message\nEOF\ngit commit -F {file}",
+            f"git commit -F {file} > {file}",
+        ):
+            with self.subTest(command=command):
+                answer = self.bash(command)
+                self.assertEqual(answer.get("permissionDecision"), "deny")
+                self.assertIn("окремим викликом Bash", answer["permissionDecisionReason"])
+        self.assertEqual(self.bash(f"git commit -F {file}"), {})
+        self.assertEqual(self.bash(f"printf 'Note' > notes.txt && git commit -F {file}"), {})
+        self.assertEqual(self.message.read_text(encoding="utf-8"), "Update items\n")
+
 
 class PushAttributionGuardTest(HookCase):
     identity = "Taylor Wood <taylor@example.test>"
@@ -231,6 +270,13 @@ class PushAttributionGuardTest(HookCase):
         self.assert_bad_attribution("git push origin feature", sha)
         self.configure(commit_author="")
         self.assertEqual(self.bash("git push origin feature"), {})
+
+    def test_push_checks_author_and_committer_after_line_continuations(self):
+        for identity in ("author", "committer"):
+            with self.subTest(identity=identity):
+                sha = self.commit("Feature", **{identity: self.colleague})
+                self.assert_bad_attribution("git \\\n  push origin HEAD", sha)
+                self.git("reset", "--hard", "refs/remotes/origin/main")
 
     def test_other_branch_and_configured_refspec_are_checked(self):
         self.git("checkout", "-q", "-b", "other")
