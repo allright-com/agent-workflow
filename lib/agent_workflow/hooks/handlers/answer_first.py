@@ -4,7 +4,7 @@ A turn started by the human gets the answer first. A completion notification of 
 was launched in the human's turn, or in a turn that continued it, and that is `agent-workflow wait` or
 has `aw-followup:result` in its description, continues the human's request: the full result goes there.
 The manager summarizes changes after a long human pause and gives a short reply to service turns.
-The time limit stops tools in human turns and is enabled by default for the manager.
+The time limit stops tools in the manager's human turns.
 """
 from __future__ import annotations
 
@@ -82,11 +82,10 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
             summary = away_summary(event, prompt, prompt_id, now, int(ctx.config["away_summary_min"]))
             if summary:
                 parts.append(summary)
-        limit = int(ctx.config.get("turn_time_limit_min") or 0)
-        if limit:
-            parts.append(f"Ліміт часу на відповідь — {limit} хв від повідомлення людини. Після цього інструменти "
-                         "зупиняться, крім фонового очікування. Спершу відповідь, записи для себе після неї.")
-        if ctx.role == "manager":
+            limit = int(ctx.config.get("turn_time_limit_min") or 0)
+            if limit:
+                parts.append(f"Ліміт часу на відповідь — {limit} хв від повідомлення людини. Після цього інструменти "
+                             "зупиняться, крім фонового очікування. Спершу відповідь, записи для себе після неї.")
             parts.append('Числа в рішенні людині — з проду або підписані "дев" / "локально"; "готово" для людей — '
                          'лише з відповідним файлом звірки з живим, інакше для цього предмета прямо "на живому не звірено".')
         context = " ".join(parts)
@@ -205,6 +204,8 @@ def manager_service_text(source: str) -> str:
 
 
 def time_limit(event: dict, ctx) -> Optional[dict]:
+    if ctx.role != "manager":
+        return None
     limit = int(ctx.config.get("turn_time_limit_min") or 0)
     if not limit:
         return None

@@ -65,9 +65,6 @@ def load(environ: Optional[Mapping[str, str]] = None, problems: Optional[list] =
     """Saved option values from the hook environment; an invalid value falls back to the default."""
     environ = os.environ if environ is None else environ
     values = {key: list(value) if isinstance(value, list) else value for key, value in DEFAULTS.items()}
-    # Workers may run long tasks without a human waiting for their first response.
-    if environ.get("AW_ROLE") in ("executor", "researcher"):
-        values["turn_time_limit_min"] = 0
     for key in DEFAULTS:
         raw = environ.get(ENV_PREFIX + key.upper())
         if raw is None:

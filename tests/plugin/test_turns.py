@@ -288,16 +288,17 @@ class ManagerReplyTest(IsolatedTestCase):
         os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "0"
         self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
 
-    def test_worker_roles_keep_opt_in_deadline_and_get_no_summary(self):
+    def test_explicit_deadline_applies_only_to_manager(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "5"
         self.write(self.user("Перевір звіт.", "previous", 7200))
-        for role in ("executor", "researcher"):
+        for role, expected in (("manager", "deny"), ("executor", None), ("researcher", None)):
             with self.subTest(role=role):
                 self.set_role(role, self.topic, session=self.SESSION)
-                os.environ.pop("CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN", None)
-                self.assertNotIn("Людина мовчала", self.prompt("Що нового?", "current"))
-                self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=300))
-                os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "1"
-                self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
+                context = self.prompt("Перевір звіт за дорученням.", f"current-{role}")
+                decision = self.bash("pwd", elapsed=301).get("permissionDecision")
+                self.assertEqual(("Ліміт часу на відповідь" in context, decision), (role == "manager", expected))
+                if role != "manager":
+                    self.assertNotIn("Людина мовчала", context)
 
 
 class SubagentTest(IsolatedTestCase):
@@ -364,6 +365,7 @@ class SubagentDecisionTest(IsolatedTestCase):
         return output.get("hookSpecificOutput", {}).get("permissionDecision", "pass")
 
     def test_f5_time_denial_does_not_spend_quota_after_human_continuation(self):
+        os.environ["AW_ROLE"] = "manager"
         os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "1"
         event = {"session_id": self.session, "prompt_id": "human", "prompt": "Inspect data."}
         ctx = ctx_for("UserPromptSubmit", event)
