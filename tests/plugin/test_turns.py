@@ -141,6 +141,8 @@ class AnswerFirstTest(IsolatedTestCase):
         self.write(entries)
         note = notification("b1", "toolu_1", "p2")["message"]["content"]
         self.assertIn("повний результат", self.prompt(note, "p2")["context"])
+        attributed = note.replace("<task-notification>", '<task-notification source="task>queue">')
+        self.assertIn("повний результат", self.prompt(attributed, "p3")["context"])
 
     def test_marker_in_description_continues_and_chains(self):
         self.prompt("Підготуй звіт", "p1")
@@ -280,6 +282,88 @@ class ManagerReplyTest(IsolatedTestCase):
         self.assertNotIn("foreign", context)
         self.assertNotIn('"нічого"', context)
 
+    def test_away_summary_ignores_foreign_records_before_decoding_fields(self):
+        self.write(self.user("Review the report.", "previous", 420))
+        os.environ["CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN"] = "1"
+        for session_id, topic in (("local", self.topic), ("foreign", self.tmp / "other")):
+            record = states.new_record({"session_id": session_id, "topic": str(topic)}, self.NOW - 10)
+            store.write(dict(record, state=states.WORKING))
+        foreign = store.record_path("foreign")
+        valid = json.loads(foreign.read_text(encoding="utf-8"))
+        for index, (field, damaged) in enumerate((
+            ("episode", "unknown"), ("episode", []), ("attended", {}),
+            ("seen", 1), ("background", ["broken"]), ("pid", []), ("pid_token", {}),
+            ("wake", "unknown"), ("state", {}), ("detail", 5), ("failure", 5),
+            ("updated_at", {}), ("last_event_at", "invalid timestamp"), ("task", []),
+            ("topic", 3),
+        )):
+            with self.subTest(field=field, damaged=damaged):
+                data = dict(valid, **{field: damaged})
+                if field == "wake":
+                    data["state"] = states.INTERRUPTED
+                if field == "background":
+                    data["state"] = states.BACKGROUND
+                foreign.write_text(json.dumps(data), encoding="utf-8")
+                context = self.prompt("What changed?", f"current-{index}")
+                self.assertIn("local — працює", context)
+                self.assertNotIn("foreign", context)
+                self.assertNotIn("не вдалося", context)
+                self.assertIn("Ліміт часу на відповідь", context)
+                self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=1))
+                self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
+
+    def test_unavailable_away_summary_keeps_the_new_deadline(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN"] = "1"
+        for had_timer in (False, True):
+            with self.subTest(had_timer=had_timer):
+                self.SESSION = f"manager-{had_timer}"
+                self.set_role("manager", self.topic, session=self.SESSION)
+                if had_timer:
+                    self.hook("UserPromptSubmit", elapsed=-420, prompt="Earlier prompt.", prompt_id="previous")
+                self.write(self.user("Earlier prompt.", "previous", 420))
+                with mock.patch.object(answer_first, "away_facts", side_effect=RuntimeError("unavailable")):
+                    context = self.prompt("What changed?", "current")
+                self.assertIn("підсум", context)
+                self.assertIn("не вдалося", context.lower())
+                self.assertIn("Ліміт часу на відповідь", context)
+                self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=1))
+                self.hook("UserPromptSubmit", elapsed=299, prompt="Same turn.", prompt_id="current")
+                self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
+
+    def test_damaged_local_registry_names_the_gap_and_keeps_task_facts(self):
+        self.write(self.user("Review the report.", "previous", 3600))
+        with mock.patch.object(operations, "utc_now", return_value=store.iso(self.NOW - 120)):
+            created = operations.task_new(self.topic, "Draft")
+            self.assertEqual(created["code"], 0)
+        local = states.new_record({"session_id": "local", "topic": str(self.topic)}, self.NOW - 10)
+        store.write(dict(local, state=states.WORKING, episode="unknown"))
+        context = self.prompt("What changed?", "current")
+        self.assertIn("task-1 — готове до видачі", context)
+        self.assertIn("Не вдалося звірити реєстр сесій.", context)
+        self.assertNotIn('"нічого"', context)
+        self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=1))
+        self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
+
+    def test_away_summary_uses_the_newer_file_or_transition_time(self):
+        self.write(self.user("Review the report.", "previous", 3600))
+        for transition_age, file_age in ((5, 7200), (7200, 1), (7200, 7200)):
+            with mock.patch.object(operations, "utc_now", return_value=store.iso(self.NOW - 8000)):
+                created = operations.task_new(self.topic, "Draft")
+                self.assertEqual(created["code"], 0, created)
+            task = created["task_id"]
+            with mock.patch.object(operations, "utc_now", return_value=store.iso(self.NOW - transition_age)):
+                cancelled = operations.task_transition(self.topic, task, "cancel",
+                                                       reason="Draft retired", authority="Topic owner")
+                self.assertEqual(cancelled["code"], 0, cancelled)
+            modified = self.NOW - file_age
+            os.utime(self.topic / "records" / task / "brief.md", (modified, modified))
+
+        context = self.prompt("What changed?", "current")
+        self.assertIn("task-1 — скасовано", context)
+        self.assertIn("task-2 — скасовано (оновлений запис)", context)
+        self.assertLess(context.index("task-2"), context.index("task-1"))
+        self.assertNotIn("task-3", context)
+
     def test_away_summary_says_when_no_changes_are_visible(self):
         self.write(self.user("Review the report.", "previous", 3600))
         with mock.patch.object(operations, "utc_now", return_value=store.iso(self.NOW - 7200)):
@@ -397,6 +481,52 @@ class ManagerReplyTest(IsolatedTestCase):
         self.assertIn("сповіщення фонової задачі", output["additionalContext"])
         self.assertFalse((self.topic / "input" / "pastes").exists())
         self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
+
+    def test_service_xml_uses_name_boundaries_with_and_without_attributes(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        os.environ["CLAUDE_PLUGIN_OPTION_PASTE_MIN_CHARS"] = "200"
+        os.environ["CLAUDE_PLUGIN_OPTION_COMPACT_HUMAN_MESSAGES"] = "1"
+        human = self.user("Keep the human decision.", "human", 60, origin="human")
+        tags = (
+            ("system-reminder", "other"), ("teammate-message", "session"),
+            ("task-notification", "notification"), ("cross-session-message", "session"),
+            ("agent-message", "session"), ("command-name", "other"), ("command-message", "other"),
+            ("command-args", "other"), ("local-command-caveat", "other"),
+            ("local-command-stdout", "other"), ("local-command-stderr", "other"),
+        )
+        for name, source in tags:
+            for index, suffix in enumerate((">", ' source="a>b">', "\n source='tool'>", "/>")):
+                with self.subTest(name=name, suffix=suffix):
+                    prompt = f" \n<{name}{suffix} Service payload. " + "x" * 200
+                    prompt_id = f"{name}-{index}"
+                    context = self.prompt(prompt, prompt_id)
+                    self.assertEqual(answer_first.prompt_source(prompt), source)
+                    self.assertNotIn("Повідомлення людини", context)
+                    self.assertNotIn("Ліміт часу на відповідь", context)
+                    self.assertFalse(list((self.topic / "input" / "pastes").glob("*.md")))
+                    self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
+                    self.write(human, self.user(prompt, prompt_id, 30, origin="human"))
+                    restored = self.hook("SessionStart", source="compact")["additionalContext"]
+                    self.assertNotIn("Service payload.", restored)
+                    self.assertIn("Keep the human decision.", restored)
+
+        for name, _ in tags:
+            for suffix in ("-example>", ".example>", ":example>"):
+                with self.subTest(name=name, suffix=suffix):
+                    self.assertEqual(answer_first.prompt_source(f"<{name}{suffix}"), "human")
+        paste = " \n<cross-session-message-example> " + "x" * 200 + "\n"
+        self.assertIn("Повідомлення людини", self.prompt(paste, "human-paste"))
+        (saved,) = (self.topic / "input" / "pastes").glob("*.md")
+        self.assertEqual(saved.read_text(encoding="utf-8"), paste)
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+
+    def test_subagent_prompt_leaves_the_parent_deadline_and_pastes_untouched(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        os.environ["CLAUDE_PLUGIN_OPTION_PASTE_MIN_CHARS"] = "200"
+        self.prompt("Review the report.", "parent")
+        self.hook("UserPromptSubmit", elapsed=299, prompt="x" * 201, prompt_id="child", agent_id="reader")
+        self.assertFalse(list((self.topic / "input" / "pastes").glob("*.md")))
+        self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
 
     def test_recovery_filters_service_prefixes_before_selecting_latest_human_words(self):
         os.environ["CLAUDE_PLUGIN_OPTION_COMPACT_HUMAN_MESSAGES"] = "1"

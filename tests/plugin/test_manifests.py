@@ -71,6 +71,15 @@ class MinuteOptionsTest(IsolatedTestCase):
                     self.assertEqual(config.load({variable: raw}, problems)[key], int(raw))
                     self.assertEqual(problems, [])
 
+    def test_minute_parameters_reject_underscores_in_any_position(self):
+        for key in config.MINUTE_OPTIONS:
+            variable = config.ENV_PREFIX + key.upper()
+            for raw in ("0_", "_0", "1_2", "__0__", " +0_ ", "1e0_", "2_.0"):
+                with self.subTest(key=key, value=raw):
+                    problems = []
+                    self.assertEqual(config.load({variable: raw}, problems)[key], config.DEFAULTS[key])
+                    self.assertEqual(problems, [f"{key}={raw!r}"])
+
     def test_minute_option_diagnostics_check_saved_values_and_explicit_overrides(self):
         settings = {"pluginConfigs": {config.PLUGIN_ID: {"options": {
             "turn_time_limit_min": 0.5, "away_summary_min": "1.9", "paste_min_chars": "unrelated",

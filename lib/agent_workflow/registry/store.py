@@ -90,8 +90,13 @@ def to_disk(record: dict) -> dict:
     return data
 
 
+def valid_record(data: object) -> bool:
+    return (isinstance(data, dict) and data.get("format") == states.FORMAT
+            and isinstance(data.get("session_id"), str))
+
+
 def from_disk(data: object) -> Optional[dict]:
-    if not isinstance(data, dict) or data.get("format") != states.FORMAT or not isinstance(data.get("session_id"), str):
+    if not valid_record(data):
         return None
     record = dict(data)
     for key in TIME_KEYS:
@@ -110,20 +115,21 @@ def from_disk(data: object) -> Optional[dict]:
 def _read(path: Path) -> Optional[dict]:
     try:
         with open(path, encoding="utf-8") as stream:
-            return from_disk(json.load(stream))
-    except (OSError, ValueError, UnicodeDecodeError):
+            data = json.load(stream)
+    except (OSError, ValueError, RecursionError):
         return None
+    return data if valid_record(data) else None
 
 
 def load(session_id: str) -> Optional[dict]:
-    return _read(record_path(session_id))
+    return from_disk(_read(record_path(session_id)))
 
 
-_CACHE: Dict[str, Tuple[int, int, dict]] = {}
+_CACHE: Dict[str, Tuple[int, int, dict, Optional[dict]]] = {}
 
 
-def load_all(directory: Optional[Path] = None) -> List[dict]:
-    """Every readable record; unchanged files are not parsed again (`wait` polls this)."""
+def load_all(directory: Optional[Path] = None, *, include: Optional[Callable[[dict], bool]] = None) -> List[dict]:
+    """Read records selected by their raw fields, caching unchanged files for `wait`."""
     directory = directory or sessions_dir()
     try:
         names = sorted(name for name in os.listdir(directory) if name.endswith(".json"))
@@ -137,14 +143,22 @@ def load_all(directory: Optional[Path] = None) -> List[dict]:
         except OSError:
             continue
         key = str(path)
+        stamp = (info.st_mtime_ns, info.st_size)
         cached = _CACHE.get(key)
-        if cached and cached[0] == info.st_mtime_ns and cached[1] == info.st_size:
-            found.append(dict(cached[2]))
+        if cached and cached[:2] == stamp:
+            raw, record = cached[2:]
+        else:
+            raw = _read(path)
+            if raw is None:
+                continue
+            record = None
+            _CACHE[key] = (*stamp, raw, record)
+        if include is not None and not include(raw):
             continue
-        record = _read(path)
-        if record is not None:
-            _CACHE[key] = (info.st_mtime_ns, info.st_size, record)
-            found.append(dict(record))
+        if record is None:
+            record = from_disk(raw)
+            _CACHE[key] = (*stamp, raw, record)
+        found.append(dict(record))
     return found
 
 

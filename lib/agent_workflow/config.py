@@ -64,6 +64,8 @@ def _parse(key: str, raw: str) -> object:
         return raw.strip()
     low, high = BOUNDS[key]
     if key in MINUTE_OPTIONS:
+        if "_" in raw:
+            raise ValueError(raw)
         try:
             minutes = Decimal(raw)
         except InvalidOperation as error:

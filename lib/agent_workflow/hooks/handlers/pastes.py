@@ -28,7 +28,7 @@ def find_saved(directory: Path, digest: str) -> Optional[Path]:
 
 
 def handle(event: dict, ctx) -> Optional[dict]:
-    if ctx.role is None or not ctx.config.get("save_pastes") or ctx.topic_root is None:
+    if ctx.role is None or not ctx.config.get("save_pastes") or ctx.topic_root is None or event.get("agent_id"):
         return None
     prompt = event.get("prompt")
     if prompt_source(prompt, event) != "human":

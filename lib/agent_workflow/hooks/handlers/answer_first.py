@@ -28,8 +28,21 @@ KIND = "advisory"
 MARKER = "aw-followup:result"
 SLEEP_COMMAND = re.compile(r"^\s*sleep\s+\d+(?:\.\d+)?\s*$")
 SUMMARY_DESCRIPTION = re.compile(r'Background command "(.*)" (?:completed|failed|was stopped)', re.S)
-SESSION_MESSAGE_PREFIXES = ("<cross-session-message", "<agent-message",
-                            "Another Claude session sent a message", "[Cross-session idle notice]")
+SESSION_MESSAGE_PREFIXES = ("Another Claude session sent a message", "[Cross-session idle notice]")
+XML_OPENING = re.compile(r"""<([a-z][a-z0-9-]*)(?:[ \t\r\n]+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
+SERVICE_TAGS = {
+    "agent-message": "session",
+    "cross-session-message": "session",
+    "teammate-message": "session",
+    "task-notification": "notification",
+    "system-reminder": "other",
+    "command-name": "other",
+    "command-message": "other",
+    "command-args": "other",
+    "local-command-caveat": "other",
+    "local-command-stdout": "other",
+    "local-command-stderr": "other",
+}
 CURRENT_PROMPT_WINDOW_SECONDS = 120
 KEEP_TURNS = 200
 SUMMARY_ITEMS = 3
@@ -41,6 +54,8 @@ def handle(event: dict, ctx) -> Optional[dict]:
         return None
     if ctx.event_name == "PreToolUse":
         return time_limit(event, ctx)
+    if event.get("agent_id"):
+        return None
     with store.Locked(ctx.session_id):
         return on_prompt(event, ctx)
 
@@ -68,11 +83,18 @@ def save(ctx, state: dict) -> None:
 
 def prompt_source(text: Optional[str], record: Optional[dict] = None) -> Optional[str]:
     """Classify prompt text and any available provenance metadata."""
-    source = transcript.prompt_source(text)
-    if isinstance(text, str) and text.lstrip().startswith(SESSION_MESSAGE_PREFIXES):
+    if not isinstance(text, str) or not (head := text.lstrip()):
+        return None
+    if head.startswith(SESSION_MESSAGE_PREFIXES):
         return "session"
-    if source != "human" or record is None:
+    tag = XML_OPENING.match(head)
+    source = SERVICE_TAGS.get(tag[1]) if tag else None
+    if source is not None:
         return source
+    if head.startswith("[Request interrupted"):
+        return "other"
+    if record is None:
+        return "human"
     payload = record.get("attachment") if record.get("type") == "attachment" else record
     if not isinstance(payload, dict) or payload.get("isMeta") or record.get("promptSource") == "system":
         return "other"
@@ -96,18 +118,6 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
     context = None
     if source == "human":
         kind = "human"
-        parts = []
-        if ctx.role == "manager":
-            summary = away_summary(event, ctx, prompt, prompt_id, now)
-            if summary:
-                parts.append(summary)
-            limit = int(ctx.config.get("turn_time_limit_min") or 0)
-            if limit:
-                parts.append(f"Ліміт часу на відповідь — {limit} хв від повідомлення людини. Після цього інструменти "
-                             "зупиняться, крім фонового очікування. Спершу відповідь, записи для себе після неї.")
-            parts.append('Числа в рішенні людині — з проду або підписані "дев" / "локально"; "готово" для людей — '
-                         'лише з відповідним файлом звірки з живим, інакше для цього предмета прямо "на живому не звірено".')
-        context = " ".join(parts)
     elif source == "notification":
         kind, label = classify_notification(prompt, event.get("transcript_path") or "", state)
         if kind == "result":
@@ -121,11 +131,28 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
         kind = "service"
         if source == "session" and ctx.role == "manager":
             context = manager_service_text("повідомлення з іншої сесії")
-    prompt_id = prompt_id or f"t{now:.3f}"
-    state["turns"][prompt_id] = {"kind": kind, "at": now}
-    state["current"] = prompt_id
+    key = prompt_id or f"t{now:.3f}"
+    state["turns"][key] = {"kind": kind, "at": now}
+    state["current"] = key
     save(ctx, state)
+    if kind == "human" and ctx.role == "manager":
+        context = manager_reply(event, ctx, prompt, prompt_id, now)
     return {"context": context} if context else None
+
+
+def manager_reply(event: dict, ctx, prompt: str, prompt_id: Optional[str], now: float) -> str:
+    try:
+        summary = away_summary(event, ctx, prompt, prompt_id, now)
+    except Exception:
+        summary = "Не вдалося звірити записи для підсумку після перерви."
+    parts = [summary] if summary else []
+    limit = int(ctx.config.get("turn_time_limit_min") or 0)
+    if limit:
+        parts.append(f"Ліміт часу на відповідь — {limit} хв від повідомлення людини. Після цього інструменти "
+                     "зупиняться, крім фонового очікування. Спершу відповідь, записи для себе після неї.")
+    parts.append('Числа в рішенні людині — з проду або підписані "дев" / "локально"; "готово" для людей — '
+                 'лише з відповідним файлом звірки з живим, інакше для цього предмета прямо "на живому не звірено".')
+    return " ".join(parts)
 
 
 def away_summary(event: dict, ctx, prompt: str, prompt_id: Optional[str], now: float) -> Optional[str]:
@@ -147,27 +174,29 @@ def away_facts(ctx, previous: float, now: float) -> str:
     if ctx.topic_root is None:
         return "Не вдалося звірити доручення й реєстр: тему сесії не задано."
     tasks, incomplete = changed_tasks(ctx.topic_root, previous)
-    active_states = (*states.BUSY, states.NEEDS_HUMAN, states.INTERRUPTED)
-    sessions = [
-        session for session in view.collect(now=now, topic=ctx.topic_root)
-        if session.session_id != ctx.session_id
-        and (session.state in active_states or session.updated_at > previous)
-    ]
-    sessions.sort(key=lambda session: (-session.updated_at, session.session_id))
-    agents = []
-    for session in sessions:
-        identity = store.file_stem(session.session_id)[:8]
-        if paths.valid_task_id(session.task):
-            identity = f"{session.task} ({identity})"
-        agents.append(f"{identity} — {session.label}")
-
     facts = []
     if tasks:
         facts.append(f"Доручення за записами — {summary_items(tasks)}.")
-    if agents:
-        facts.append(f"Сесії в реєстрі — {summary_items(agents)}.")
     if incomplete:
         facts.append("Частину записів доручень не вдалося звірити.")
+
+    active_states = (*states.BUSY, states.NEEDS_HUMAN, states.INTERRUPTED)
+    agents = []
+    try:
+        sessions = [
+            session for session in view.collect(now=now, topic=ctx.topic_root)
+            if session.session_id != ctx.session_id
+            and (session.state in active_states or session.updated_at > previous)
+        ]
+        for session in sorted(sessions, key=lambda session: (-session.updated_at, session.session_id)):
+            identity = store.file_stem(session.session_id)[:8]
+            if paths.valid_task_id(session.task):
+                identity = f"{session.task} ({identity})"
+            agents.append(f"{identity} — {session.label}")
+    except (OSError, ValueError, TypeError, AttributeError, OverflowError):
+        facts.append("Не вдалося звірити реєстр сесій.")
+    if agents:
+        facts.append(f"Сесії в реєстрі — {summary_items(agents)}.")
     return " ".join(facts) or 'У записах і реєстрі змін не видно. Якщо дій не потрібно, досить слова "нічого".'
 
 
@@ -194,8 +223,6 @@ def changed_tasks(topic: Path, previous: float) -> tuple[list[str], bool]:
         brief = records / task_id / "brief.md"
         try:
             modified = brief.lstat().st_mtime
-            if modified <= previous:
-                continue
             header = read_document(brief, "brief", task_id + "-brief")["header"]
             status = header["status"]
             label = f"{task_id} — {STATUS_WORDS[status]}"
@@ -203,11 +230,17 @@ def changed_tasks(topic: Path, previous: float) -> tuple[list[str], bool]:
                           last_transition(brief.parent / "history", task_id, status))
             if changed_at is None and "created-at" not in header:
                 # A legacy brief without a transition timestamp only proves the record was updated.
-                changes.append((modified, label + " (оновлений запис)"))
+                if modified > previous:
+                    changes.append((modified, label + " (оновлений запис)"))
             elif changed_at is None:
                 incomplete = True
-            elif changed_at > previous:
-                changes.append((changed_at, label))
+            else:
+                # Editing an unissued brief does not create a new task.
+                observed = changed_at if status == "ready" else max(modified, changed_at)
+                if observed > previous:
+                    if changed_at <= previous:
+                        label += " (оновлений запис)"
+                    changes.append((observed, label))
         except FileNotFoundError:
             continue
         except (OSError, UnicodeError, RecordError):
@@ -264,7 +297,14 @@ def previous_human_time(path: str, prompt: str, prompt_id: Optional[str], now: f
 def classify_notification(prompt: str, transcript_path: str, state: dict):
     """("result" or "service", label of the task) for a completion notification."""
     entries = transcript.records(transcript_path)
-    classified = [_classify_fields(fields, entries, state) for fields in transcript.notification_blocks(prompt)]
+
+    def normalize(tag):
+        if tag[1] == "task-notification" and not tag[0].endswith("/>"):
+            return "<task-notification>"
+        return tag[0]
+
+    text = XML_OPENING.sub(normalize, prompt)
+    classified = [_classify_fields(fields, entries, state) for fields in transcript.notification_blocks(text)]
     return next((item for item in classified if item[0] == "result"), classified[0] if classified else ("service", ""))
 
 

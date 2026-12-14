@@ -286,13 +286,21 @@ def collect(now: Optional[float] = None, stale_min: float = STALE_MIN,
     now = time.time() if now is None else now
     statuses = statuses or process.statuses
     continued = continued or cached_continued
-    records = store.load_all()
     launches = store.launches_by_session()
+    known = set()
+
+    def include(record: dict) -> bool:
+        sid = record["session_id"]
+        known.add(sid)
+        recorded_topic = record.get("topic")
+        if recorded_topic in (None, ""):
+            recorded_topic = launches.get(sid, {}).get("topic")
+        return topic is None or same_path(recorded_topic, topic)
+
+    records = store.load_all(include=include)
     sessions = [Session(record, launches.get(record["session_id"])) for record in records]
-    known = {record["session_id"] for record in records}
-    sessions += [Session(None, launch) for sid, launch in launches.items() if sid not in known]
-    if topic is not None:
-        sessions = [session for session in sessions if same_path(session.topic, topic)]
+    sessions += [Session(None, launch) for sid, launch in launches.items()
+                 if sid not in known and (topic is None or same_path(launch.get("topic"), topic))]
     checks = []
     for session in sessions:
         record = session.record
@@ -359,11 +367,11 @@ def current_topic(explicit: Optional[str] = None, environ=None) -> Optional[Path
 
 
 def same_path(left: Optional[str], right: Optional[Path]) -> bool:
-    if not left or right is None:
+    if not isinstance(left, str) or not left or right is None:
         return False
     try:
         return Path(left).resolve() == right.resolve()
-    except OSError:
+    except (OSError, ValueError, RuntimeError):
         return False
 
 

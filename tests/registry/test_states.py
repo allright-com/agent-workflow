@@ -1,8 +1,9 @@
+import json
 import unittest
 
 from tests.registry.helpers import EXEC_A, ev, stop, tool
 
-from agent_workflow.registry import states
+from agent_workflow.registry import states, store
 
 FACTS = {"session_id": EXEC_A, "role": "executor", "task": "report-3", "pid": 4242, "pid_token": "b:1"}
 
@@ -321,12 +322,23 @@ class WriteFrequencyTest(unittest.TestCase):
         writes = 0
         for index in range(30):
             run.now += 5
-            new, note = states.apply(run.record, "PreToolUse", tool("PreToolUse", "p1", f"t{index}"), FACTS, run.now)
+            new, note = states.apply(run.record, "PostToolUse", tool("PostToolUse", "p1", f"t{index}"), FACTS, run.now)
             self.assertIsNone(note)
             if new is not None:
                 writes += 1
                 run.record = new
         self.assertEqual(writes, 2)
+
+    def test_old_start_is_still_a_repeat_after_many_tools_and_serialization(self):
+        run = Run()
+        run(ev("UserPromptSubmit", "p1"), tool("PreToolUse", "p1", "first"))
+        for index in range(states.SEEN_KEEP + 1):
+            run(tool("PreToolUse", "p1", f"later-{index}"))
+        run(ev("Interrupt", "p1", reason="stop"))
+        run.record = store.from_disk(json.loads(json.dumps(store.to_disk(run.record))))
+        before = run.record
+        run(tool("PreToolUse", "p1", "first"))
+        self.assertEqual(run.record, before)
 
     def test_no_prompt_or_message_text_is_kept(self):
         run = Run()

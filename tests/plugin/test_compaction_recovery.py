@@ -12,6 +12,7 @@ from tests.plugin.helpers import IsolatedTestCase
 from tests.records.support import APOSTROPHES, COLON_SPACES
 
 from agent_workflow.hooks import coordinator
+from agent_workflow.hooks.handlers import brief_reread
 
 
 TASK = "report-1"
@@ -76,13 +77,20 @@ class RereadTest(CompactionCase):
 
     def result(self, call_id, **fields):
         return {"type": "user", "message": {"content": [
-            {"type": "tool_result", "tool_use_id": call_id, "content": "assignment", **fields},
+            {"type": "tool_result", "tool_use_id": call_id,
+             "content": self.brief.read_text(encoding="utf-8"), **fields},
         ]}}
 
-    def read(self, call_id, file, **fields):
-        result = self.result(call_id)
+    def read(self, call_id, file, content=None, **fields):
+        if content is None:
+            first = file["startLine"] - 1
+            lines = self.brief.read_text(encoding="utf-8").splitlines(keepends=True)
+            content = "".join(lines[first:first + file["numLines"]])
+        fields = dict(file_path=str(self.brief), **fields)
+        self.assertEqual(self.pre("Read", fields, tool_use_id=call_id), {})
+        result = self.result(call_id, content=content)
         result["toolUseResult"] = {"type": "text", "file": file}
-        self.append(self.use("Read", call_id, dict(file_path=str(self.brief), **fields)), result)
+        self.append(self.use("Read", call_id, fields), result)
 
     def test_card_first_and_mutating_tools_wait_in_both_task_roles(self):
         for role in ("executor", "researcher"):
@@ -118,6 +126,7 @@ class RereadTest(CompactionCase):
         self.assertFalse(marker.exists())
 
     def test_truncated_unbounded_read_reports_missing_lines_and_accepts_complete_chunks(self):
+        self.brief.write_text("line\n" * 2003, encoding="utf-8")
         marker = self.arm()
         self.read("page-one", {"startLine": 1, "numLines": 2000, "totalLines": 2003})
         result = self.pre()
@@ -136,6 +145,7 @@ class RereadTest(CompactionCase):
         self.assertFalse(marker.exists())
 
     def test_truncation_flag_keeps_gate_until_a_complete_result(self):
+        self.brief.write_text("a\nb\nc\nd\n", encoding="utf-8")
         self.arm()
         self.read("truncated", {"startLine": 1, "numLines": 4, "totalLines": 4, "truncated": True})
         result = self.pre()
@@ -146,6 +156,67 @@ class RereadTest(CompactionCase):
         self.denied()
         self.append(self.use("Bash", "full-cat", {"command": command}), self.result("full-cat"))
         self.assertEqual(self.pre(), {})
+
+    def test_truncation_markers_at_the_start_of_visible_read_results(self):
+        self.brief.write_text("a\nb\nc\nd\n", encoding="utf-8")
+        full = {"startLine": 1, "numLines": 4, "totalLines": 4, "content": "a\nb\nc\nd\n"}
+        for tag in ("persisted-output", "truncated-output"):
+            for prefix in ("", "\n \t", "\n ```xml\n  ", "~~~\n"):
+                preview = prefix + f"<{tag}>\nPreview: a\n</{tag}>"
+                for content in (preview, [{"type": "text", "text": preview}]):
+                    with self.subTest(tag=tag, prefix=prefix, as_block=isinstance(content, list)):
+                        self.append(BOUNDARY)
+                        self.arm()
+                        self.read("preview", full, content=content)
+                        self.denied()
+                        self.read("full", full, content="     1→a\n     2→b\n     3→c\n     4→d")
+                        self.assertEqual(self.pre(), {})
+        block = {"type": "text", "text": "a\nb\nc\nd", "truncated": True}
+        self.assertTrue(brief_reread.truncated_result({"content": [block]}, {}, full))
+        self.assertTrue(brief_reread.truncated_result(
+            {"content": '  <persisted-output source="read">'}, {}, full))
+        self.assertTrue(brief_reread.truncated_result({"content": ""}, {}, dict(full, truncatedByTokenCap=True)))
+        self.assertFalse(brief_reread.truncated_result({"content": "<persisted-output-example>"}, {}, {}))
+
+    def test_assignment_edit_resets_partial_reads_even_with_the_same_line_count_and_mtime(self):
+        for changed_line in (0, 3):
+            for checked_between_parts in (False, True):
+                with self.subTest(changed_line=changed_line, checked_between_parts=checked_between_parts):
+                    self.brief.write_text("a\nb\nc\nd\n", encoding="utf-8")
+                    self.append(BOUNDARY)
+                    marker = self.arm()
+                    start = {"startLine": 1, "numLines": 2, "totalLines": 4}
+                    end = dict(start, startLine=3)
+                    self.read("before-edit", start, limit=2)
+                    if checked_between_parts:
+                        self.denied()
+                    stat = self.brief.stat()
+                    lines = ["a", "b", "c", "d"]
+                    lines[changed_line] = "changed"
+                    self.brief.write_text("\n".join(lines) + "\n", encoding="utf-8")
+                    os.utime(self.brief, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+                    self.read("end-after-edit", end, offset=3, limit=2)
+                    refusal = self.pre()
+                    self.assertEqual(refusal.get("permissionDecision"), "deny", refusal)
+                    self.assertIn("1–2", refusal["permissionDecisionReason"])
+                    self.read("start-after-edit", start, limit=2)
+                    self.assertEqual(self.pre(), {})
+                    self.assertFalse(marker.exists())
+
+    def test_full_read_and_cat_must_show_the_current_assignment(self):
+        for name in ("Read", "Bash"):
+            with self.subTest(name=name):
+                self.brief.write_text("old\n", encoding="utf-8")
+                self.append(BOUNDARY)
+                self.arm()
+                fields = ({"file_path": str(self.brief)} if name == "Read" else
+                          {"command": f"cat -- {shlex.quote(str(self.brief))}"})
+                self.append(self.use(name, "old", fields), self.result("old"))
+                self.brief.write_text("new\n", encoding="utf-8")
+                self.denied()
+                self.append(self.use(name, "new", fields), self.result("new"))
+                self.assertEqual(self.pre(), {})
 
     def test_connector_allow_waits_for_the_brief_reread(self):
         tool = "mcp__sample__update_item"

@@ -207,6 +207,55 @@ class ClaudeHookRegistryTest(RegistryTestCase):
         self.assertEqual(self.agent()["state"], "working")
         self.assertEqual(self.wait()["result"], "timeout")
 
+    def test_subagent_actions_leave_parent_in_charge_on_both_sides_of_interrupt(self):
+        for parent_first in (False, True):
+            for shares_prompt in (False, True):
+                for notice in ("interrupt-tool", "interrupt-dialog"):
+                    with self.subTest(parent_first=parent_first, shares_prompt=shares_prompt, notice=notice):
+                        parent = f"parent-{parent_first}-{shares_prompt}-{notice}"
+                        child = parent if shares_prompt else f"child-{parent}"
+                        self.dispatch(ev("UserPromptSubmit", parent, prompt="Continue."))
+                        interrupt = dict(self.events[notice], prompt_id=parent)
+                        if parent_first:
+                            self.dispatch(interrupt)
+                        before = store.load(SESSION)
+                        for event_type in ("PreToolUse", "PostToolUse", "PostToolUseFailure"):
+                            event = tool(event_type, child, f"tool-{parent}")
+                            self.dispatch(dict(event, agent_id="reader-1"))
+                        self.dispatch(dict(interrupt, prompt_id=child, agent_id="reader-1"))
+                        self.assertEqual(store.load(SESSION), before)
+                        if not parent_first:
+                            self.assertEqual(self.wait()["result"], "timeout")
+                            self.dispatch(interrupt)
+                        self.assertEqual(store.load(SESSION)["turn"], parent)
+                        self.assertEqual(self.wait()["result"], "event")
+
+    def test_only_an_unseen_tool_start_resumes_an_interrupted_parent(self):
+        for interrupt_first in (False, True):
+            with self.subTest(interrupt_first=interrupt_first):
+                parent = f"parent-{interrupt_first}"
+                start = tool("PreToolUse", parent, f"tool-{parent}")
+                interrupt = dict(self.events["interrupt-tool"], prompt_id=parent)
+                self.dispatch(ev("UserPromptSubmit", parent, prompt="Continue."))
+                if not interrupt_first:
+                    before = store.load(SESSION)
+                    self.dispatch(start)
+                    self.assertEqual(store.load(SESSION)["activity_at"], before["activity_at"])
+                    self.dispatch(start)
+                self.dispatch(interrupt)
+                interrupted = store.load(SESSION)
+                self.assertEqual(self.wait()["result"], "event")
+                self.dispatch(start)
+                if interrupt_first:
+                    self.assertEqual(self.agent()["state"], "working")
+                    self.dispatch(interrupt)
+                    interrupted = store.load(SESSION)
+                self.dispatch(start)
+                self.assertEqual(store.load(SESSION), interrupted)
+                self.assertEqual(self.agent()["state"], "interrupted")
+                self.dispatch(tool("PreToolUse", parent, f"next-{parent}"))
+                self.assertEqual(self.agent()["state"], "working")
+
     def test_install_config_and_missing_event_are_documented(self):
         install = (ROOT / "docs/install.md").read_text(encoding="utf-8")
         self.assertIn("додай `--config KEY=VALUE` до `claude plugin install`", install)

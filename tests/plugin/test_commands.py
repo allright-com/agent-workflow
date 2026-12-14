@@ -349,3 +349,17 @@ class DoctorTest(IsolatedTestCase):
         self.assertIn({"id": "minute_options", "state": "unsupported", "detail": detail},
                       json.loads(report.getvalue())["checks"])
         self.assertIn(f"Параметри хвилин: {detail}", output.getvalue())
+
+    def test_doctor_names_underscored_minute_options_from_both_sources(self):
+        settings = {"pluginConfigs": {doctor.PLUGIN_ID: {"options": {
+            "turn_time_limit_min": 10, "away_summary_min": "1_0",
+        }}}}
+        (self.tmp / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        environ = {"CLAUDE_CONFIG_DIR": str(self.tmp), "CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN": "_0"}
+        with mock.patch.dict(os.environ, environ), mock.patch.object(doctor.shutil, "which", return_value=None):
+            _, text, _ = call(["doctor"])
+            _, report, _ = call(["doctor", "--json"])
+        detail = "Діють типові значення: turn_time_limit_min='_0', away_summary_min='1_0'"
+        self.assertIn(f"Параметри хвилин: {detail}", text)
+        self.assertIn({"id": "minute_options", "state": "unsupported", "detail": detail},
+                      json.loads(report)["checks"])

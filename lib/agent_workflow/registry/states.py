@@ -164,7 +164,7 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
     `stop_continued(record)` answers whether the hooks of the last Stop continued the turn (from the
     transcript); it is asked only when a tool event arrives after a Stop of the same turn.
     """
-    if name == "Interrupt" and event.get("agent_id"):
+    if event.get("agent_id"):
         return None, None
     created = record is None
     record = new_record(facts, now) if created else _copy(record)
@@ -254,9 +254,6 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
         return ignore("event of an earlier process")
     if _older_turn(record, prompt):
         return ignore("older turn")
-    if state == INTERRUPTED and event.get("agent_id"):
-        return ignore("subagent event after interrupt")
-
     if name == "UserPromptSubmit":
         if seen_prompt or (prompt and prompt in (record.get("recent_turns") or [])):
             return ignore("turn already started")
@@ -268,6 +265,9 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
     if name == "Interrupt" and prompt and prompt != record.get("turn"):
         if _digest("UserPromptSubmit", prompt) in record["seen_prompts"]:
             return ignore("older turn")
+    tool_start = name == "PreToolUse" and mark is not None
+    if tool_start and (mark in (record.get("seen_tool_starts") or {}) or _seen(record, name, mark, now)):
+        return ignore("repeat tool start")
     new_turn = bool(prompt) and prompt not in (record.get("recent_turns") or [])
     # A fresh tool start shows the parent is working; late results can belong to the interrupted tool.
     if state == INTERRUPTED and not new_turn and name != "PreToolUse":
@@ -285,6 +285,10 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
     if name in TOOL_EVENTS:
         if record.get("failure") or detail == "quota_disabled":
             return ignore("tool event after a failed turn")
+        if tool_start:
+            # The short event window can evict starts before the turn is interrupted.
+            record["seen_tool_starts"] = dict(record.get("seen_tool_starts") or {})
+            record["seen_tool_starts"][mark] = True
         if state == WORKING:
             if detail == "quota_resume":
                 return changed(WORKING, None)
@@ -293,7 +297,7 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
             if now - float(record.get("activity_at") or 0) >= HEARTBEAT_SEC:
                 record.update(last_event=name, last_event_at=now, activity_at=now, updated_at=now)
                 return record, None
-            return None, None
+            return (record if tool_start else None), None
         if state in (TURN_ENDED, BACKGROUND) and record.get("stop_turn") == record.get("turn"):
             if stop_continued is not None and stop_continued(record) is False:
                 return ignore("tool event after a stop that ended the turn")
