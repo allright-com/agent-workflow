@@ -57,6 +57,32 @@
       "min": 500,
       "max": 10000,
       "default": 6000
+    },
+    "executor_model": {
+      "type": "string",
+      "title": "Модель виконавця",
+      "description": "Псевдонім або повна назва моделі виконавця. Для spawn типово opus; start бере лише явно задане значення.",
+      "default": "opus"
+    },
+    "researcher_model": {
+      "type": "string",
+      "title": "Модель дослідника",
+      "description": "Псевдонім або повна назва моделі дослідника. Для spawn типово sonnet; start бере лише явно задане значення.",
+      "default": "sonnet"
+    },
+    "manager_model": {
+      "type": "string",
+      "title": "Модель менеджера",
+      "description": "Псевдонім або повна назва моделі менеджера. Порожнє значення залишає вибір Claude Code.",
+      "default": ""
+    },
+    "autocompact_window": {
+      "type": "number",
+      "title": "Вікно автостиснення, токенів",
+      "description": "Вікно для start і spawn: ціле число від 100 000 до 1 000 000 токенів або 0, щоб залишити вікно Claude Code.",
+      "min": 0,
+      "max": 1000000,
+      "default": 0
     }
   }
 }

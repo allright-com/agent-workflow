@@ -1,8 +1,10 @@
 """Plugin options with their defaults: Claude Code does not apply manifest defaults at runtime."""
 from __future__ import annotations
 
+import json
 import os
 import re
+from pathlib import Path
 from typing import Dict, Mapping, Optional
 
 DEFAULTS: Dict[str, object] = {
@@ -13,6 +15,10 @@ DEFAULTS: Dict[str, object] = {
     "compact_human_messages": 5,
     "context_cap_chars": 6000,
     "own_repos": [],
+    "executor_model": "opus",
+    "researcher_model": "sonnet",
+    "manager_model": "",
+    "autocompact_window": 0,
 }
 BOUNDS = {
     "subagent_limit": (0, 100),
@@ -20,8 +26,11 @@ BOUNDS = {
     "paste_min_chars": (200, 1_000_000),
     "compact_human_messages": (0, 20),
     "context_cap_chars": (500, 10_000),
+    "autocompact_window": (0, 1_000_000),
 }
 ENV_PREFIX = "CLAUDE_PLUGIN_OPTION_"
+PLUGIN_ID = "agent-workflow@agent-workflow"
+LAUNCH_OPTIONS = ("executor_model", "researcher_model", "manager_model", "autocompact_window")
 
 
 def _parse(key: str, raw: str) -> object:
@@ -39,9 +48,13 @@ def _parse(key: str, raw: str) -> object:
         if lowered in ("false", "0", "no", "off", ""):
             return False
         raise ValueError(raw)
+    if isinstance(default, str):
+        return raw.strip()
     value = float(raw)
     low, high = BOUNDS[key]
     if not low <= value <= high:
+        raise ValueError(raw)
+    if key == "autocompact_window" and value and (value < 100_000 or not value.is_integer()):
         raise ValueError(raw)
     return int(value)
 
@@ -60,3 +73,28 @@ def load(environ: Optional[Mapping[str, str]] = None, problems: Optional[list] =
             if problems is not None:
                 problems.append(f"{key}={raw!r}")
     return values
+
+
+def load_launch_options(environ: Optional[Mapping[str, str]] = None) -> Dict[str, object]:
+    """Explicit launch options from the environment or Claude Code's user settings."""
+    environ = os.environ if environ is None else environ
+    directory = environ.get("CLAUDE_CONFIG_DIR")
+    settings = (Path(directory).expanduser() if directory else Path.home() / ".claude") / "settings.json"
+    # A terminal or Bash tool may lack the option variables exported for plugin hooks.
+    try:
+        data = json.loads(settings.read_text(encoding="utf-8"))
+        saved = data["pluginConfigs"][PLUGIN_ID]["options"]
+    except (OSError, ValueError, KeyError, TypeError):
+        saved = {}
+    if not isinstance(saved, dict):
+        saved = {}
+
+    options = {}
+    for key in LAUNCH_OPTIONS:
+        raw = environ.get(ENV_PREFIX + key.upper(), saved.get(key))
+        if isinstance(raw, str) or (key == "autocompact_window" and type(raw) in (int, float)):
+            try:
+                options[key] = _parse(key, str(raw))
+            except ValueError:
+                continue
+    return options

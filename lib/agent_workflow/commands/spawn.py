@@ -10,7 +10,7 @@ import time
 import uuid
 from contextlib import nullcontext
 
-from agent_workflow import launch
+from agent_workflow import config, launch
 from agent_workflow.commands.start import EXIT_FAILED, extra_args, fail, locate, resolve_task
 
 NAME = "spawn"
@@ -23,7 +23,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("role", choices=launch.TASK_ROLES, metavar="<роль>", help="executor або researcher")
     parser.add_argument("--task", metavar="<id>", required=True, help="ID роботи з дорученням records/<id>/brief.md")
     parser.add_argument("--topic", metavar="<тека>", help="тека теми; типово — найближча тека з topic.md від поточної вгору")
-    parser.add_argument("--model", metavar="<модель>", help="модель сесії; типово — налаштування Claude Code")
+    parser.add_argument("--model", metavar="<модель>", help="модель сесії; типово — параметр ролі (opus або sonnet)")
     parser.add_argument("--dry-run", action="store_true", help="показати команду й змінні оточення, нічого не запускаючи")
     parser.epilog = "Після -- можна передати інші параметри для claude."
 
@@ -60,12 +60,14 @@ def run_locked(args, claude, topic, task_paths) -> int:
     launch_id = launch.new_launch_id()
     role_profile = launch.profile(args.role)
     parent = launch.parent_session()
+    options = config.load_launch_options()
+    model, _ = launch.role_model(args.role, options, headless=True)
     message = launch.FIRST_MESSAGE.format(brief=task_paths.brief, delivery=task_paths.delivery)
-    command = [claude, "-p", message] + launch.claude_args(claude, args.role, session_id, False, topic, args.model,
-                                                           extra_args(args))[1:]
+    command = [claude, "-p", message] + launch.claude_args(claude, args.role, session_id, False, topic,
+                                                           args.model or model, extra_args(args))[1:]
     command += ["--output-format", "stream-json", "--verbose"]
     env = launch.session_env(dict(os.environ), args.role, topic, task_paths.task, workdir, session_id, launch_id,
-                             role_profile, parent)
+                             role_profile, parent, options.get("autocompact_window", 0))
     log = workdir / f"session-{session_id}.jsonl"
     errors = workdir / f"session-{session_id}.stderr.log"
     if args.dry_run:

@@ -11,15 +11,47 @@ import time
 import uuid
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Mapping, Optional, Tuple
 
-from agent_workflow import paths
+from agent_workflow import config, paths
 
 ROLE_NAMES = {"manager": "менеджер", "executor": "виконавець", "researcher": "дослідник"}
 TASK_ROLES = ("executor", "researcher")
 PLUGIN_READ_DIRS = ("docs", "templates", "examples")
+AUTOCOMPACT_ENV = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
 ENV_KEYS = ("AW_ROLE", "AW_TOPIC", "AW_TASK", "AW_WORKDIR", "AW_SESSION_ID", "AW_PARENT_SESSION", "AW_LAUNCH_ID",
-            "AW_PROFILE")
+            "AW_PROFILE", AUTOCOMPACT_ENV)
+PARENT_ENV_KEYS = frozenset(ENV_KEYS + (
+    "CLAUDECODE",
+    "CLAUDE_CODE_CHILD_SESSION",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SESSION_ID",
+    "CLAUDE_CODE_SESSION_KIND",
+    "CLAUDE_CODE_SESSION_ATTENDED",
+    "CLAUDE_CODE_SESSION_BEGAN_AS_COPY",
+    "CLAUDE_CODE_SESSION_CREATED_AT_MS",
+    "CLAUDE_CODE_SESSION_NAME",
+    "CLAUDE_CODE_SESSION_ORIGIN",
+    "CLAUDE_CODE_SESSION_OWNER",
+    "CLAUDE_CODE_SESSION_ACCESS_TOKEN",
+    "CLAUDE_CODE_SESSION_IDENTITY_TOKEN",
+    "CLAUDE_CODE_MESSAGING_SOCKET",
+    "CLAUDE_CODE_MESSAGING_TOKEN",
+    "CLAUDE_CODE_REMOTE_SESSION_ID",
+    "CLAUDE_CODE_REMOTE_SESSION_ORIGIN",
+    "CLAUDE_CODE_REMOTE_SESSION_UUID",
+    "CLAUDE_CODE_WORKER_EPOCH",
+    "CLAUDE_CODE_RESUME_INTERRUPTED_TURN",
+    "CLAUDE_CODE_USER_DELEGATED_SESSION",
+    "CLAUDE_SESSION_ID",
+    "CLAUDE_SESSION_SURFACE",
+    "CLAUDE_SESSION_IDENTITY_TOKEN_FILE",
+    "CLAUDE_SESSION_INGRESS_TOKEN_FILE",
+    "CLAUDE_RUNNER_SESSION_ID",
+    "CLAUDE_RUNNER_SESSION_UUID",
+    "CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS",
+    "CLAUDE_CHROME_PERMISSION_MODE",
+))
 FIRST_MESSAGE = "Прочитай доручення {brief} цілком і виконай його. Здачу запиши в {delivery}."
 
 
@@ -59,8 +91,9 @@ def parent_session(environ: Optional[Dict[str, str]] = None) -> Optional[str]:
 
 
 def session_env(base: Dict[str, str], role: str, topic: Path, task: Optional[str], workdir: Optional[Path],
-                session_id: str, launch_id: str, role_profile: str, parent: Optional[str]) -> Dict[str, str]:
-    env = {key: value for key, value in base.items() if key not in ENV_KEYS}
+                session_id: str, launch_id: str, role_profile: str, parent: Optional[str],
+                autocompact_window: int = 0) -> Dict[str, str]:
+    env = {key: value for key, value in base.items() if key not in PARENT_ENV_KEYS and not key.startswith("AW_ALLOW_")}
     env.update(AW_ROLE=role, AW_TOPIC=str(topic), AW_SESSION_ID=session_id, AW_LAUNCH_ID=launch_id,
                AW_PROFILE=role_profile)
     if task:
@@ -69,6 +102,8 @@ def session_env(base: Dict[str, str], role: str, topic: Path, task: Optional[str
         env["AW_WORKDIR"] = str(workdir)
     if parent:
         env["AW_PARENT_SESSION"] = parent
+    if autocompact_window:
+        env[AUTOCOMPACT_ENV] = str(autocompact_window)
     return env
 
 
@@ -151,6 +186,16 @@ def alive(pid: object) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def role_model(role: str, options: Mapping[str, object], *, headless: bool) -> Tuple[Optional[str], str]:
+    key = f"{role}_model"
+    model = options.get(key)
+    if model:
+        return str(model), "configured"
+    if headless and config.DEFAULTS[key]:
+        return str(config.DEFAULTS[key]), "default"
+    return None, "unset"
 
 
 def claude_args(claude: str, role: str, session_id: str, resume: bool, topic: Path, model: Optional[str],

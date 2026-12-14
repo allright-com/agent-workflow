@@ -19,7 +19,8 @@ import uuid
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-from agent_workflow import launch, paths
+from agent_workflow import config, launch, paths
+from agent_workflow.config import PLUGIN_ID
 from agent_workflow.words import plural
 
 NAME = "doctor"
@@ -27,7 +28,6 @@ SUMMARY = ("перевірити встановлення: Python, Claude Code, 
            "з --live — ще й жива перевірка хуків (платно)")
 SUPPORTED, UNSUPPORTED, UNVERIFIED = "supported", "unsupported", "unverified"
 WORDS = {SUPPORTED: "гаразд", UNSUPPORTED: "проблема", UNVERIFIED: "не перевірено"}
-PLUGIN_ID = "agent-workflow@agent-workflow"
 MIN_PYTHON = (3, 9)
 LIVE_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop")
 BOUNDARY_TOOLS = {"Bash", "Write", "Edit", "NotebookEdit", "Agent", "Task"}
@@ -75,19 +75,39 @@ def run(args: argparse.Namespace) -> int:
     environment_missing = any(check.key in ("python", "claude") and check.state == UNSUPPORTED for check in checks)
     if environment_missing:
         code = 3
+    launch_options = role_launch_report()
     if args.json:
         print(json.dumps({"version": compat.get("plugin_version"), "claude_code": version,
                           "checks": [check.as_dict() for check in checks], "live_cost_usd": cost,
-                          "exit_code": code}, ensure_ascii=False, indent=1))
+                          "role_launch": launch_options, "exit_code": code}, ensure_ascii=False, indent=1))
         return code
     verdict = {0: "Усе гаразд.", 1: "Є проблеми — подробиці нижче.",
                2: "Проблем не знайдено, але не все перевірено.", 3: "Бракує Python чи Claude Code — подробиці нижче."}[code]
     print(verdict)
     for check in checks:
         print(f"  {WORDS[check.state]:<14} {check.title}: {check.detail}")
+    sources = {"configured": "параметр", "default": "типове", "unset": "порожньо"}
+    for role, commands in launch_options["models"].items():
+        models = ", ".join(f"{command} — {value['model'] or '—'} ({sources[value['source']]})"
+                           for command, value in commands.items())
+        print(f"  Модель · {launch.ROLE_NAMES[role]} · {models}")
+    window = launch_options["autocompact_window"]
+    print(f"  Вікно автостиснення — {str(window) + ' токенів' if window else 'не задано'}")
     if cost is not None:
         print(f"Вартість живої перевірки: {cost:.4f} $.".replace(".", ",", 1))
     return code
+
+
+def role_launch_report() -> dict:
+    options = config.load_launch_options()
+    models = {}
+    for role in launch.ROLE_NAMES:
+        models[role] = {}
+        commands = ("start", "spawn") if role in launch.TASK_ROLES else ("start",)
+        for command in commands:
+            model, source = launch.role_model(role, options, headless=command == "spawn")
+            models[role][command] = {"model": model, "source": source}
+    return {"models": models, "autocompact_window": options.get("autocompact_window", 0)}
 
 
 def load_compat() -> dict:

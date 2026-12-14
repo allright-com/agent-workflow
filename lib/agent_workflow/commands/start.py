@@ -10,7 +10,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-from agent_workflow import launch, paths
+from agent_workflow import config, launch, paths
 
 NAME = "start"
 PASS_THROUGH = True
@@ -27,7 +27,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--resume", metavar="<сесія>",
                         help="продовжити сесію, запущену через agent-workflow, з тією самою роллю й тими самими її "
                              "інструкціями")
-    parser.add_argument("--model", metavar="<модель>", help="модель сесії; типово — налаштування Claude Code")
+    parser.add_argument("--model", metavar="<модель>", help="модель сесії; без прапорця діє заданий параметр ролі")
     parser.add_argument("--dry-run", action="store_true", help="показати команду й змінні оточення, нічого не запускаючи")
     parser.epilog = "Після -- можна передати інші параметри для claude."
 
@@ -101,10 +101,8 @@ def run(args: argparse.Namespace) -> int:
     workdir = task_paths.workdir if task_paths else None
     session_id = str(uuid.uuid4())
     cwd = workdir or topic
-    command = launch.claude_args(claude, args.role, session_id, False, topic, args.model, extra_args(args))
-    if task_paths:
-        command.insert(1, launch.FIRST_MESSAGE.format(brief=task_paths.brief, delivery=task_paths.delivery))
-    return execute(args, command, cwd, topic, task_paths.task if task_paths else None, workdir, session_id)
+    message = launch.FIRST_MESSAGE.format(brief=task_paths.brief, delivery=task_paths.delivery) if task_paths else None
+    return execute(args, claude, cwd, topic, task_paths.task if task_paths else None, workdir, session_id, message)
 
 
 def resume(args: argparse.Namespace, claude: str) -> int:
@@ -136,17 +134,22 @@ def resume(args: argparse.Namespace, claude: str) -> int:
         return fail(EXIT_ENVIRONMENT, f"теми сесії {args.resume} більше немає: у {topic} немає topic.md.")
     workdir = Path(str(previous["workdir"])) if previous.get("workdir") else None
     cwd = Path(str(previous.get("cwd") or workdir or topic))
-    command = launch.claude_args(claude, args.role, args.resume, True, topic, args.model, extra_args(args))
-    return execute(args, command, cwd, topic, task, workdir, args.resume)
+    return execute(args, claude, cwd, topic, task, workdir, args.resume)
 
 
-def execute(args: argparse.Namespace, command: List[str], cwd: Path, topic: Path, task: Optional[str],
-            workdir: Optional[Path], session_id: str) -> int:
+def execute(args: argparse.Namespace, claude: str, cwd: Path, topic: Path, task: Optional[str],
+            workdir: Optional[Path], session_id: str, message: Optional[str] = None) -> int:
+    options = config.load_launch_options()
+    model, _ = launch.role_model(args.role, options, headless=False)
+    command = launch.claude_args(claude, args.role, session_id, bool(args.resume), topic, args.model or model,
+                                 extra_args(args))
+    if message:
+        command.insert(1, message)
     launch_id = launch.new_launch_id()
     role_profile = launch.profile(args.role)
     parent = launch.parent_session()
     env = launch.session_env(dict(os.environ), args.role, topic, task, workdir, session_id, launch_id, role_profile,
-                             parent)
+                             parent, options.get("autocompact_window", 0))
     if args.dry_run:
         print(json.dumps({"command": command, "cwd": str(cwd),
                           "env": {key: env[key] for key in launch.ENV_KEYS if key in env}},
