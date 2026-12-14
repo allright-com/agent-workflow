@@ -2,6 +2,7 @@ import argparse
 import io
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -304,9 +305,7 @@ class DoctorTest(IsolatedTestCase):
         (copy / "hooks" / "hooks.json").write_text((ROOT / "hooks" / "hooks.json").read_text(encoding="utf-8"),
                                                    encoding="utf-8")
         (copy / ".claude-plugin" / "plugin.json").write_text(json.dumps({"version": "0.0.9"}), encoding="utf-8")
-        coordinator_path = copy / "lib/agent_workflow/hooks/coordinator.py"
-        coordinator_path.parent.mkdir(parents=True)
-        coordinator_path.write_bytes((ROOT / "lib/agent_workflow/hooks/coordinator.py").read_bytes())
+        shutil.copytree(ROOT / "lib", copy / "lib", ignore=shutil.ignore_patterns("__pycache__"))
         check = doctor.check_hooks([{"id": doctor.PLUGIN_ID, "enabled": True, "installPath": str(copy)}])
         self.assertEqual(check.state, doctor.UNVERIFIED)
         self.assertIn("версія команди 0.3.0, встановленого плагіна 0.0.9", check.detail)

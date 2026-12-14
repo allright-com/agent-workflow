@@ -26,11 +26,37 @@ class HookCase(IsolatedTestCase):
 
 class ConnectorGuardTest(HookCase):
     def test_read_verbs_allow_without_a_prompt(self):
+        for role in ("executor", "researcher", "manager"):
+            self.set_role(role)
+            for action in ("get", "get_item", "list_items", "search_items", "read_item", "fetch-item", "get.item",
+                           "find_items", "describe_item", "show_item", "viewItem", "getURLDetails", "getSqlSchema",
+                           "get_or_find_item"):
+                with self.subTest(role=role, action=action):
+                    answer = self.pretool(f"mcp__sample__{action}", {})
+                    self.assertEqual(answer.get("permissionDecision"), "allow")
+
+    def test_mixed_and_generic_actions_require_permission(self):
+        for role, decision in (("executor", "deny"), ("researcher", "deny"), ("manager", "ask")):
+            self.set_role(role)
+            for action in ("get_or_create_item", "getOrCreateContact", "fetch-and-update-item", "getURLAndPOSTItem",
+                           "find.or.remove.item", "get_or_query_items", "query", "query_items", "execute", "run",
+                           "sql"):
+                with self.subTest(role=role, action=action):
+                    tool = f"mcp__sample__{action}"
+                    answer = self.pretool(tool, {})
+                    self.assertEqual(answer.get("permissionDecision"), decision)
+                    self.assertIn(tool, answer["permissionDecisionReason"])
+                    if decision == "deny":
+                        self.assertIn("mcp_allow", answer["permissionDecisionReason"])
+
+    def test_mutation_and_execution_words_prevent_automatic_allow(self):
         self.set_role("executor")
-        for action in ("get", "get_item", "list_items", "search_items", "read_item", "fetch-item", "query_items",
-                       "find_items", "describe_item", "show_item", "viewItem"):
-            with self.subTest(action=action):
-                self.assertEqual(self.pretool(f"mcp__sample__{action}", {}).get("permissionDecision"), "allow")
+        for word in ("create", "update", "delete", "remove", "set", "put", "post", "patch", "write", "insert",
+                     "upsert", "add", "send", "move", "copy", "rename", "share", "trash", "archive", "publish",
+                     "execute", "run", "invoke", "apply", "import", "save", "replace", "upload", "trigger"):
+            with self.subTest(word=word):
+                answer = self.pretool(f"mcp__sample__get_and_{word}_item", {})
+                self.assertEqual(answer.get("permissionDecision"), "deny")
 
     def test_unknown_actions_are_refused_for_background_roles(self):
         for role in ("executor", "researcher"):
@@ -50,10 +76,12 @@ class ConnectorGuardTest(HookCase):
         self.assertIn(tool, answer["permissionDecisionReason"])
 
     def test_allow_and_deny_use_full_name_patterns_and_deny_has_priority(self):
-        self.configure(mcp_allow=" mcp__Sample__update_* , mcp__sample__execute_sql_readonly ",
+        self.configure(mcp_allow=(" mcp__Sample__update_* , mcp__sample__execute_sql_readonly , "
+                                  "mcp__sample__search_and_archive_items,mcp__sample__get_item"),
                        mcp_deny="mcp__Sample__update_private,mcp__sample__get_*")
         self.set_role("executor")
-        for tool in ("mcp__Sample__update_public", "mcp__sample__execute_sql_readonly"):
+        for tool in ("mcp__Sample__update_public", "mcp__sample__execute_sql_readonly",
+                     "mcp__sample__search_and_archive_items"):
             self.assertEqual(self.pretool(tool, {}).get("permissionDecision"), "allow", tool)
         mismatch = self.pretool("mcp__sample__update_public", {})
         self.assertEqual(mismatch.get("permissionDecision"), "deny")

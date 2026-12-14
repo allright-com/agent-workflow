@@ -26,6 +26,7 @@ from agent_workflow import config as plugin_config  # noqa: E402
 from agent_workflow import paths  # noqa: E402
 
 HANDLERS_DIR = LIB / "agent_workflow" / "hooks" / "handlers"
+REQUIRED_PRETOOL_GUARDS = {"connectors", "outbound", "subagents", "write_scope"}
 DECLARED_KIND = re.compile(r"""^KIND\s*(?::[^=]*)?=\s*["'](guard|advisory)["']""", re.M)
 CONTEXT_EVENTS = {"SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure"}
 LOG_KEEP_DAYS = 14
@@ -62,19 +63,38 @@ class Context:
 
 
 def discover(directory: Path = HANDLERS_DIR) -> Tuple[List[object], List[Tuple[str, str, str]]]:
-    """Handler modules sorted by ORDER, and (name, kind, error) for those that failed to import."""
+    """Return handlers in ORDER and (name, kind, error) for discovery failures."""
     modules, failures = [], []
+    missing = REQUIRED_PRETOOL_GUARDS.copy()
     for path in sorted(directory.glob("*.py")):
         name = path.stem
-        if name.startswith("_"):
+        if name.startswith("_") or not path.is_file():
             continue
+        required = name in REQUIRED_PRETOOL_GUARDS
+        missing.discard(name)
         try:
             module = importlib.import_module(f"agent_workflow.hooks.handlers.{name}")
         except Exception as error:  # a broken module must not silence the others
-            failures.append((name, declared_kind(path), f"{type(error).__name__}: {error}"))
+            kind = "guard" if required else declared_kind(path)
+            failures.append((name, kind, f"{type(error).__name__}: {error}"))
             continue
-        if callable(getattr(module, "handle", None)) and isinstance(getattr(module, "EVENTS", None), (tuple, list)):
+        events = getattr(module, "EVENTS", None)
+        has_handle = callable(getattr(module, "handle", None))
+        has_events = isinstance(events, (tuple, list))
+        if required:
+            problem = None
+            if not has_handle:
+                problem = "бракує функції `handle`"
+            elif not has_events or "PreToolUse" not in events:
+                problem = "бракує події `PreToolUse` в `EVENTS`"
+            elif getattr(module, "KIND", None) != "guard":
+                problem = "потрібен `KIND = 'guard'`"
+            if problem:
+                failures.append((name, "guard", problem))
+                continue
+        if has_handle and has_events:
             modules.append(module)
+    failures.extend((name, "guard", "бракує файла модуля") for name in sorted(missing))
     modules.sort(key=lambda module: (int(getattr(module, "ORDER", 50)), module.__name__))
     return modules, failures
 
@@ -102,9 +122,9 @@ def run_handlers(event_name: str, event: dict, ctx: Context, modules: Sequence[o
     trace: List[dict] = []
     for name, kind, error in failures:
         trace.append({"handler": name, "kind": kind, "error": error, "phase": "import"})
-        # Its EVENTS are unknown, so only the tool gate fails closed; a Stop block could be for nothing.
+        # Discovery failures close the tool gate without blocking Stop.
         if kind == "guard" and ctx.role and event_name == "PreToolUse":
-            results.append((None, {"decision": "deny", "reason": broken_text(name, error)}))
+            results.append((None, {"decision": "deny", "reason": broken_text(name, f"`{name}`: {error}")}))
     for module in modules:
         if event_name not in getattr(module, "EVENTS", ()):
             continue
@@ -352,6 +372,10 @@ def fail_closed(argv: Sequence[str], error: Exception, stdout=None) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-handlers"]:
+        _, failures = discover()
+        print(json.dumps([f"`{name}`: {error}" for name, kind, error in failures if kind == "guard"]))
+        sys.exit(0)
     try:
         exit_code = main(sys.argv)
     except Exception as failure:

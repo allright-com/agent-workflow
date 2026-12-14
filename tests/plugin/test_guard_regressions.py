@@ -7,6 +7,7 @@ import io
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 import threading
@@ -132,19 +133,27 @@ class DoctorRegressionTest(IsolatedTestCase):
         with mock.patch.object(doctor.sys, "platform", "darwin"):
             self.assertEqual(self.policy().state, doctor.UNVERIFIED)
 
+    def hook_installation(self):
+        root = self.tmp / "plugin"
+        for part in ("lib", "hooks", ".claude-plugin"):
+            shutil.copytree(ROOT / part, root / part, ignore=shutil.ignore_patterns("__pycache__"))
+        return root
+
+    def check_installation(self, root):
+        return doctor.check_hooks([{"id": doctor.PLUGIN_ID, "enabled": True, "installPath": str(root)}])
+
     def hook_check(self, hooks, coordinator_exists=True):
         root = self.tmp / "plugin"
-        (root / "hooks").mkdir(parents=True, exist_ok=True)
-        (root / ".claude-plugin").mkdir(exist_ok=True)
+        if not root.exists():
+            self.hook_installation()
         (root / "hooks/hooks.json").write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
-        (root / ".claude-plugin/plugin.json").write_text('{"version":"0.3.0"}', encoding="utf-8")
-        target = root / "lib/agent_workflow/hooks/coordinator.py"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if coordinator_exists:
-            target.write_text("# Synthetic coordinator\n", encoding="utf-8")
-        else:
+        coordinator_file = Path("lib/agent_workflow/hooks/coordinator.py")
+        target = root / coordinator_file
+        if coordinator_exists and not target.is_file():
+            shutil.copyfile(ROOT / coordinator_file, target)
+        elif not coordinator_exists:
             target.unlink(missing_ok=True)
-        return doctor.check_hooks([{"id": doctor.PLUGIN_ID, "enabled": True, "installPath": str(root)}])
+        return self.check_installation(root)
 
     def test_f13_hook_registration_requires_executable_coordinator_calls(self):
         valid = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
@@ -168,6 +177,83 @@ class DoctorRegressionTest(IsolatedTestCase):
             with self.subTest(index=index):
                 self.assertEqual(self.hook_check(mutant).state, doctor.UNSUPPORTED)
         self.assertEqual(self.hook_check(valid, coordinator_exists=False).state, doctor.UNSUPPORTED)
+
+    def test_pretool_matcher_must_cover_all_mcp_tools(self):
+        root = self.hook_installation()
+        config = root / "hooks/hooks.json"
+        manifest = json.loads(config.read_text(encoding="utf-8"))
+        groups = manifest["hooks"]["PreToolUse"]
+        native = "Bash|Write|Edit|NotebookEdit|Agent|Task"
+        for matcher, state in ((native, doctor.UNSUPPORTED),
+                               (native + "|mcp__sample__.*", doctor.UNSUPPORTED),
+                               (native + "|(?:mcp__.*)suffix", doctor.UNSUPPORTED),
+                               (f"^(?:{native}|mcp__.*)$", doctor.SUPPORTED),
+                               ("", doctor.SUPPORTED), ("*", doctor.SUPPORTED)):
+            with self.subTest(matcher=matcher):
+                groups[0]["matcher"] = matcher
+                config.write_text(json.dumps(manifest), encoding="utf-8")
+                check = self.check_installation(root)
+                self.assertEqual(check.state, state)
+                if state == doctor.UNSUPPORTED:
+                    self.assertIn("matcher", check.detail)
+                    self.assertIn("mcp__", check.detail)
+        groups[0]["matcher"] = native
+        groups.append(copy.deepcopy(groups[0]))
+        groups[1]["matcher"] = "mcp__.*"
+        config.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.check_installation(root).state, doctor.SUPPORTED)
+        groups[1]["hooks"][0].pop("onFailure")
+        config.write_text(json.dumps(manifest), encoding="utf-8")
+        self.assertEqual(self.check_installation(root).state, doctor.UNSUPPORTED)
+
+    def pretool_answer(self, root):
+        event = {"hook_event_name": "PreToolUse", "tool_name": "mcp__sample__get_item", "tool_input": {}}
+        script = root / "lib/agent_workflow/hooks/coordinator.py"
+        result = subprocess.run([sys.executable, "-I", "-B", str(script), "PreToolUse"], input=json.dumps(event),
+                                capture_output=True, text=True, cwd=self.tmp, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return json.loads(result.stdout or "{}").get("hookSpecificOutput", {})
+
+    def assert_pretool_guard_unavailable(self, root, name, problem):
+        with self.subTest(check="coordinator"):
+            answer = self.pretool_answer(root)
+            self.assertEqual(answer.get("permissionDecision"), "deny")
+            self.assertIn(name, answer["permissionDecisionReason"])
+            self.assertIn(problem, answer["permissionDecisionReason"])
+        with self.subTest(check="doctor"):
+            diagnosis = self.check_installation(root)
+            self.assertEqual(diagnosis.state, doctor.UNSUPPORTED)
+            self.assertIn(name, diagnosis.detail)
+            self.assertIn(problem, diagnosis.detail)
+
+    def test_missing_pretool_guard_denies_and_doctor_names_it(self):
+        root = self.hook_installation()
+        self.set_role("executor")
+        os.environ["CLAUDE_PLUGIN_OPTION_MCP_DENY"] = "mcp__sample__get_*"
+        self.assertIn("mcp_deny", self.pretool_answer(root)["permissionDecisionReason"])
+        self.assertEqual(self.check_installation(root).state, doctor.SUPPORTED)
+        for name in ("connectors", "outbound", "subagents", "write_scope"):
+            with self.subTest(module=name):
+                path = root / "lib/agent_workflow/hooks/handlers" / f"{name}.py"
+                original = path.read_bytes()
+                path.unlink()
+                try:
+                    self.assert_pretool_guard_unavailable(root, name, "бракує файла модуля")
+                finally:
+                    path.write_bytes(original)
+        self.assertIn("mcp_deny", self.pretool_answer(root)["permissionDecisionReason"])
+        self.assertEqual(self.check_installation(root).state, doctor.SUPPORTED)
+
+    def test_pretool_guard_requires_callable_handle_and_declared_event(self):
+        root = self.hook_installation()
+        self.set_role("executor")
+        path = root / "lib/agent_workflow/hooks/handlers/connectors.py"
+        for events, handler, problem in (("('PreToolUse',)", "", "handle"),
+                                         ("('PreToolUse',)", "handle = None", "handle"),
+                                         ("('Stop',)", "def handle(event, ctx): pass", "EVENTS")):
+            with self.subTest(events=events, handler=handler):
+                path.write_text(f"EVENTS = {events}\nKIND = 'guard'\n{handler}\n", encoding="utf-8")
+                self.assert_pretool_guard_unavailable(root, "connectors", problem)
 
     def live(self, mode):
         base = self.tmp / mode

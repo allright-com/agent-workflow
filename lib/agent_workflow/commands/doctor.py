@@ -31,6 +31,8 @@ WORDS = {SUPPORTED: "гаразд", UNSUPPORTED: "проблема", UNVERIFIED:
 MIN_PYTHON = (3, 9)
 LIVE_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop")
 BOUNDARY_TOOLS = {"Bash", "Write", "Edit", "NotebookEdit", "Agent", "Task"}
+MCP_NAMESPACE = "mcp__…"
+COORDINATOR_PATH = Path("lib/agent_workflow/hooks/coordinator.py")
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
@@ -214,10 +216,16 @@ def check_hooks(listed: Optional[list]) -> Check:
         return Check("hooks", "Хуки плагіна", UNSUPPORTED, "hooks має бути об'єктом із викликами координатора")
     events = LIVE_EVENTS + ("PreCompact", "PostToolUse", "PostToolUseFailure", "Notification", "Interrupt",
                             "StopFailure", "SessionEnd")
-    missing = [event for event in events if not registered_coordinator(hooks, event, root)]
+    missing = list(filter(None, (registration_problem(hooks, event, root) for event in events)))
     if missing:
         lacking = ", ".join(missing)
         return Check("hooks", "Хуки плагіна", UNSUPPORTED, f"зареєстровано не все: бракує {lacking}")
+    problems = pretool_handler_problems(root)
+    if problems is None:
+        return Check("hooks", "Хуки плагіна", UNSUPPORTED,
+                     "координатор не підтвердив склад обробників `PreToolUse`")
+    if problems:
+        return Check("hooks", "Хуки плагіна", UNSUPPORTED, "вади обробників `PreToolUse` — " + ", ".join(problems))
     try:
         installed = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version")
     except (OSError, ValueError):
@@ -231,11 +239,36 @@ def check_hooks(listed: Optional[list]) -> Check:
                  f"заборонено, а не пропущено{note}")
 
 
+def pretool_handler_problems(root: Path) -> Optional[List[str]]:
+    try:
+        result = subprocess.run([sys.executable, "-I", "-B", str(root / COORDINATOR_PATH), "--check-handlers"],
+                                stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", check=True, timeout=10)
+        problems = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if isinstance(problems, list) and all(isinstance(problem, str) for problem in problems):
+        return problems
+    return None
+
+
+def matcher_covers_mcp(matcher: str) -> bool:
+    pattern = matcher.removeprefix("^").removesuffix("$")
+    if pattern.startswith("(") and pattern.endswith(")"):
+        pattern = pattern[1:-1].removeprefix("?:")
+    options = pattern.split("|")
+    return (any(option in (".*", ".+", "mcp__.*", "mcp__.+") for option in options)
+            and all(re.fullmatch(r"[A-Za-z0-9_-]+|(?:mcp__)?\.[*+]", option) for option in options))
+
+
 def registered_coordinator(hooks: dict, event: str, root: Path) -> bool:
+    return registration_problem(hooks, event, root) is None
+
+
+def registration_problem(hooks: dict, event: str, root: Path) -> Optional[str]:
     groups = hooks.get(event)
-    coordinator_path = root / "lib/agent_workflow/hooks/coordinator.py"
+    coordinator_path = root / COORDINATOR_PATH
     if not isinstance(groups, list) or not coordinator_path.is_file():
-        return False
+        return event
     covered = set()
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
@@ -243,12 +276,16 @@ def registered_coordinator(hooks: dict, event: str, root: Path) -> bool:
         matcher = group.get("matcher", "*")
         if not isinstance(matcher, str):
             continue
-        tools = BOUNDARY_TOOLS if matcher in ("", "*") else set()
-        if event == "PreToolUse" and not tools:
+        unrestricted = matcher in ("", "*")
+        tools = set()
+        if event == "PreToolUse":
             try:
-                tools = {tool for tool in BOUNDARY_TOOLS if re.fullmatch(matcher, tool)}
+                tools = BOUNDARY_TOOLS.copy() if unrestricted else {
+                    tool for tool in BOUNDARY_TOOLS if re.fullmatch(matcher, tool)}
             except re.error:
                 continue
+            if unrestricted or matcher_covers_mcp(matcher):
+                tools.add(MCP_NAMESPACE)
         for hook in group["hooks"]:
             if not isinstance(hook, dict) or hook.get("type") != "command" or hook.get("command") != "python3":
                 continue
@@ -261,9 +298,14 @@ def registered_coordinator(hooks: dict, event: str, root: Path) -> bool:
             if event == "PreToolUse":
                 if hook.get("onFailure") == "block":
                     covered.update(tools)
-            elif matcher in ("", "*"):
-                return True
-    return event == "PreToolUse" and covered == BOUNDARY_TOOLS
+            elif unrestricted:
+                return None
+    if event != "PreToolUse":
+        return event
+    missing = sorted((BOUNDARY_TOOLS | {MCP_NAMESPACE}) - covered)
+    if missing:
+        return f"{event} (matcher із onFailure: block має покривати {', '.join(missing)})"
+    return None
 
 
 def managed_dir() -> Path:
