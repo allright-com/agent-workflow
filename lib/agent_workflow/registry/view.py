@@ -25,6 +25,7 @@ STATE_WORDS = {
     states.WORKING: "працює",
     states.BACKGROUND: "працює",
     states.TURN_ENDED: "хід завершено",
+    states.INTERRUPTED: "хід перервано людиною",
     states.NEEDS_HUMAN: "чекає людину",
     states.ENDED: "сесію закрито",
     states.CRASHED: "аварія",
@@ -51,7 +52,7 @@ DIALOG_WORDS = {
     "elicitation_url_dialog": "запит MCP-сервера відкрити адресу",
 }
 # Kept for the people reading the state; `wait` wakes on these.
-WAKE_STATES = (states.TURN_ENDED, states.NEEDS_HUMAN, states.ENDED, states.CRASHED)
+WAKE_STATES = (states.TURN_ENDED, states.INTERRUPTED, states.NEEDS_HUMAN, states.ENDED, states.CRASHED)
 
 
 class Session:
@@ -86,6 +87,7 @@ class Session:
         self.wake: Optional[int] = None
         self.confirmed: bool = True
         self.note: str = ""
+        self.quota_reset_at: Optional[float] = None
         self.background: List[dict] = list(source.get("background") or [])
         self.delivery: Optional[Path] = None
         self.delivery_mtime: Optional[float] = None
@@ -109,7 +111,7 @@ class Session:
         """May still produce an event the manager waits for."""
         if self.state in (states.STARTING, states.WORKING, states.BACKGROUND, states.UNKNOWN):
             return True
-        if self.state == states.NEEDS_HUMAN and (self.detail or "").startswith(("dialog", "quota")):
+        if self.state == states.NEEDS_HUMAN and ((self.detail or "").startswith("dialog:") or self.detail == "quota"):
             return True
         return self.state == states.TURN_ENDED and not self.confirmed
 
@@ -126,6 +128,7 @@ class Session:
             "since": store.iso(self.since) if self.since else None,
             "last_event_at": store.iso(self.last_event_at) if self.last_event_at else None,
             "episode": self.episode, "wake": self.wake, "confirmed": self.confirmed,
+            "quota_reset_at": store.iso(self.quota_reset_at) if self.quota_reset_at is not None else None,
             "background": self.background,
             "delivery": str(self.delivery) if self.delivery else None,
             "delivery_modified_at": store.iso(self.delivery_mtime) if self.delivery_mtime else None,
@@ -155,7 +158,7 @@ def _evaluate(session: Session, status: str, now: float, stale_sec: float,
             state = states.CRASHED
         elif status in (process.STOPPED, process.UNKNOWN) and silence > stale_sec:
             state = states.UNKNOWN
-    if state == states.TURN_ENDED:
+    if state == states.TURN_ENDED and not record.get("failure"):
         verdict = continued(record)
         if verdict is True:
             state = states.WORKING
@@ -170,9 +173,13 @@ def _evaluate(session: Session, status: str, now: float, stale_sec: float,
     if state == stored and state in WAKE_STATES and wake is not None:
         session.wake = int(wake)
     elif state == states.CRASHED:
-        settled = stored in (states.TURN_ENDED, states.ENDED) or (stored == states.NEEDS_HUMAN and detail == "idle")
+        settled = stored in (states.TURN_ENDED, states.INTERRUPTED, states.ENDED) or (
+            stored == states.NEEDS_HUMAN and detail == "idle")
         session.wake = int(wake) if settled and wake is not None else session.episode + 1
-    session.note = _note(session, record, status, silence, stale_sec)
+    reset_at = record.get("quota_reset_at")
+    if state == states.TURN_ENDED and reset_at is not None and reset_at > now:
+        session.quota_reset_at = reset_at
+    session.note = _note(session, record, status, silence, stale_sec, now)
 
 
 def _evaluate_launch(session: Session, status: str, now: float) -> None:
@@ -190,7 +197,7 @@ def _evaluate_launch(session: Session, status: str, now: float) -> None:
         session.note = f"{minutes(now - started)} від запуску без жодної події: перевір, чи ввімкнено плагін у цій сесії"
 
 
-def _note(session: Session, record: dict, status: str, silence: float, stale_sec: float) -> str:
+def _note(session: Session, record: dict, status: str, silence: float, stale_sec: float, now: float) -> str:
     state = session.state
     detail = session.detail or ""
     parts: List[str] = []
@@ -204,11 +211,15 @@ def _note(session: Session, record: dict, status: str, silence: float, stale_sec
             parts.append("фоном чекає агентів (agent-workflow wait)")
         described = [task.get("description") or task.get("type") or "задача" for task in tasks]
         parts.append(f"фонові задачі: {len(tasks)}" + (f" — {'; '.join(described[:3])}" if described else ""))
+    elif state == states.INTERRUPTED and detail == "permission_denied":
+        parts.append("запит дозволу перервано")
     elif state == states.NEEDS_HUMAN:
         if detail.startswith("dialog:"):
             parts.append(DIALOG_WORDS.get(detail.split(":", 1)[1], "діалог"))
         elif detail == "quota":
             parts.append("ліміт скинувся; сесія чекає, доки людина натисне Enter")
+        elif detail == "quota_disabled":
+            parts.append("автопродовження вимкнено; сесія чекає нового запиту")
         elif detail == "first_prompt":
             parts.append("ще без першого повідомлення")
         else:
@@ -225,6 +236,8 @@ def _note(session: Session, record: dict, status: str, silence: float, stale_sec
     if failure:
         code = failure.split(":", 1)[-1]
         parts.append("помилка API: " + API_ERROR_WORDS.get(code, code))
+    if session.quota_reset_at is not None:
+        parts.append(f"очікуваний час скидання ліміту {local_time(session.quota_reset_at, now)}")
     if state not in (states.UNKNOWN, states.CRASHED, states.ENDED):
         if status == process.STOPPED:
             parts.append("процес призупинено")

@@ -11,7 +11,7 @@ import hashlib
 from typing import Callable, Dict, List, Optional, Tuple
 
 from agent_workflow import transcript
-from agent_workflow.registry import watch
+from agent_workflow.registry import quota, watch
 
 FORMAT = 1
 
@@ -19,6 +19,7 @@ STARTING = "starting"
 WORKING = "working"
 BACKGROUND = "background"
 TURN_ENDED = "turn_ended"
+INTERRUPTED = "interrupted"
 NEEDS_HUMAN = "needs_human"
 ENDED = "ended"
 # Computed when reading, never stored: a hook cannot report its own process vanishing.
@@ -27,7 +28,8 @@ UNKNOWN = "unknown"
 BUSY = (STARTING, WORKING, BACKGROUND)
 
 TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
-EVENTS = ("SessionStart", "UserPromptSubmit", "Notification", "Stop", "StopFailure", "SessionEnd") + TOOL_EVENTS
+EVENTS = ("SessionStart", "UserPromptSubmit", "Notification", "Interrupt", "Stop", "StopFailure", "SessionEnd") + TOOL_EVENTS
+INTERRUPT_REASONS = ("stop", "permission_denied")
 DIALOGS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
 IDLE = "idle_prompt"
 QUOTA_STALE = "quota_auto_resume_stale"
@@ -84,7 +86,7 @@ def new_record(facts: dict, now: float) -> dict:
     record.update(
         pid=facts.get("pid"), pid_token=facts.get("pid_token"), lifecycle=1,
         state=STARTING, detail=None, state_since=now, episode=0, wake=None,
-        turn=None, turns=0, recent_turns=[], stop_turn=None, stop_at=None, background=[], failure=None,
+        turn=None, turns=0, recent_turns=[], stop_turn=None, stop_at=None, background=[], failure=None, quota_reset_at=None,
         start_identity=None, past_starts=[], retired_processes=[],
         last_event=None, last_event_at=now, activity_at=now, seen=[], seen_prompts={}, created_at=now, updated_at=now,
     )
@@ -133,6 +135,7 @@ def _start_turn(record: dict, prompt: str) -> None:
     record["stop_at"] = None
     record["background"] = []
     record["failure"] = None
+    record["quota_reset_at"] = None
 
 
 def _set_state(record: dict, state: str, detail: Optional[str], now: float) -> None:
@@ -229,6 +232,7 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
         if not _same_process(record, facts):
             return ignore("end of an earlier process")
         busy = state in BUSY or (state == NEEDS_HUMAN and detail.startswith("dialog"))
+        record["quota_reset_at"] = None
         return changed(ENDED, "end:" + (_text(event.get("reason")) or "other"), episode=busy)
 
     other_process = not _same_process(record, facts)
@@ -255,14 +259,27 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
         _start_turn(record, prompt)
         return changed(WORKING, None)
 
+    if name == "Interrupt" and event.get("reason") not in INTERRUPT_REASONS:
+        return ignore("unknown interrupt reason")
+    if name == "Interrupt" and prompt and prompt != record.get("turn"):
+        if _digest("UserPromptSubmit", prompt) in record["seen_prompts"]:
+            return ignore("older turn")
     new_turn = bool(prompt) and prompt not in (record.get("recent_turns") or [])
+    if state == INTERRUPTED and not new_turn:
+        return ignore("turn interrupted")
     if new_turn:
         # The prompt event of this turn was missed; the turn is running all the same.
         _start_turn(record, prompt)
         state, detail = WORKING, ""
         _set_state(record, WORKING, None, now)
 
+    if name == "Interrupt":
+        record.update(background=[], failure=None, quota_reset_at=None)
+        return changed(INTERRUPTED, event["reason"], episode=True)
+
     if name in TOOL_EVENTS:
+        if record.get("failure") or detail == "quota_disabled":
+            return ignore("tool event after a failed turn")
         if state == WORKING:
             if detail == "quota_resume":
                 return changed(WORKING, None)
@@ -285,6 +302,8 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
         repeat = _seen(record, name, mark, now)
         if repeat and (not active or state != WORKING):
             return ignore("repeat")
+        if name == "Stop" and (record.get("failure") or detail == "quota_disabled"):
+            return ignore("stop after a failed turn")
         if (name == "Stop" and not active and record.get("stop_turn") == record.get("turn")
                 and record.get("turn") and state != WORKING):
             return ignore("first stop of a turn that has already stopped")
@@ -296,6 +315,11 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
             return changed(BACKGROUND, f"bg:{len(background)}")
         failure = "api_error:" + (_text(event.get("error")) or "unknown") if name == "StopFailure" else None
         record["failure"] = failure
+        record["quota_reset_at"] = None
+        if failure == "api_error:rate_limit":
+            if detail == "quota_disabled":
+                return changed(NEEDS_HUMAN, detail)
+            record["quota_reset_at"] = quota.reset_at(_text(event.get("error_details")), now)
         return changed(TURN_ENDED, failure, episode=True)
 
     if name == "Notification":
@@ -312,16 +336,22 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
             if state == TURN_ENDED:
                 return changed(NEEDS_HUMAN, "idle")
             if state == WORKING:
-                # A turn interrupted by the person sends no Stop; the idle notice is the first sign.
+                # An idle notice can settle a turn whose final event was missed.
                 return changed(NEEDS_HUMAN, "idle", episode=True)
             if state == STARTING:
                 return changed(NEEDS_HUMAN, "idle")
             return ignore("idle notice while " + str(state))
-        if kind == QUOTA_FIRED and (record.get("failure") == "api_error:rate_limit" or detail == "quota"):
-            record.update(failure=None, wake=None, stop_turn=None, stop_at=None, background=[])
+        # Older releases emit fired and stale; newer ones can resume with a new prompt alone.
+        if kind == QUOTA_FIRED and detail != "quota_disabled" and (
+                record.get("failure") == "api_error:rate_limit" or detail == "quota"):
+            record.update(failure=None, quota_reset_at=None, wake=None, stop_turn=None, stop_at=None, background=[])
             return changed(WORKING, "quota_resume")
-        if kind in (QUOTA_STALE, QUOTA_DISABLED) and state in BUSY + (TURN_ENDED, NEEDS_HUMAN):
+        if kind == QUOTA_STALE and detail != "quota_disabled" and state in BUSY + (TURN_ENDED, NEEDS_HUMAN):
+            record["quota_reset_at"] = None
             return changed(NEEDS_HUMAN, "quota", episode=state in BUSY)
+        if kind == QUOTA_DISABLED and state in BUSY + (TURN_ENDED, NEEDS_HUMAN):
+            record["quota_reset_at"] = None
+            return changed(NEEDS_HUMAN, "quota_disabled", episode=state in BUSY)
         note.update(effect="noted", kind=kind or None)
         return None, note
 
@@ -345,7 +375,7 @@ def _new_lifecycle(record: dict, facts: dict) -> None:
     if first_predecessor:
         record["previous_session"] = first_predecessor
     record.update(pid=facts.get("pid") or record.get("pid"), pid_token=facts.get("pid_token"),
-                  stop_turn=None, stop_at=None, background=[], failure=None)
+                  stop_turn=None, stop_at=None, background=[], failure=None, quota_reset_at=None)
 
 
 def _copy(record: dict) -> dict:

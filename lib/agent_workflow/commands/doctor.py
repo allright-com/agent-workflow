@@ -212,7 +212,8 @@ def check_hooks(listed: Optional[list]) -> Check:
         return Check("hooks", "Хуки плагіна", UNSUPPORTED, f"{root}/hooks/hooks.json не читається")
     if not isinstance(hooks, dict):
         return Check("hooks", "Хуки плагіна", UNSUPPORTED, "hooks має бути об'єктом із викликами координатора")
-    events = LIVE_EVENTS + ("PreCompact", "PostToolUse", "PostToolUseFailure", "Notification", "StopFailure", "SessionEnd")
+    events = LIVE_EVENTS + ("PreCompact", "PostToolUse", "PostToolUseFailure", "Notification", "Interrupt",
+                            "StopFailure", "SessionEnd")
     missing = [event for event in events if not registered_coordinator(hooks, event, root)]
     if missing:
         lacking = ", ".join(missing)

@@ -12,10 +12,10 @@ from agent_workflow.registry import store, view
 from agent_workflow.words import plural
 
 NAME = "agents"
-SUMMARY = "показати, в якому стані сесії агентів: працює, хід завершено, чекає людину, сесію закрито, аварія чи невідомо"
+SUMMARY = "показати стан сесій агентів, зокрема завершені й перервані ходи, запити до людини та аварії"
 EXIT_USAGE = 2
 EXIT_ENVIRONMENT = 3
-LABEL_ORDER = ("працює", "чекає людину", "хід завершено", "невідомо", "аварія", "сесію закрито")
+LABEL_ORDER = ("працює", "чекає людину", "хід завершено", "хід перервано людиною", "невідомо", "аварія", "сесію закрито")
 
 
 def configure(parser: argparse.ArgumentParser) -> None:

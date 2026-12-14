@@ -13,6 +13,8 @@ from typing import Dict, List, Optional, Tuple
 CONTROL = {";", "&&", "||", "|", "&", "(", ")", "{", "}"}
 WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>", ">&"}
 OPERATORS = ("&>>", "<<<", "<<-", "&&", "||", ">>", "<<", ">&", "<&", ">|", "&>", "<>")
+HEREDOC_OPERATORS = {("<<", True), ("<<-", True)}
+HEREDOC_WORD = re.compile(r"[a-zA-Z0-9_][a-zA-Z0-9_-]*")
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
@@ -46,9 +48,11 @@ class Simple:
         return [word.text for word in self.argv[1:]]
 
 
-def tokens(command: str) -> List[Tuple[str, bool]]:
+def tokens(command: str, *, read_heredocs: bool = True) -> List[Tuple[str, bool]]:
     """Keep quoted punctuation distinct from shell operators."""
     result, word, started, quote, index = [], "", False, "", 0
+    heredocs: List[Tuple[str, bool, bool]] = []
+    quoted = False
     while index < len(command):
         char = command[index]
         if quote:
@@ -62,11 +66,11 @@ def tokens(command: str) -> List[Tuple[str, bool]]:
             index += 1
             continue
         if char in "'\"":
-            quote, started = char, True
+            quote, started, quoted = char, True, True
         elif char == "\\" and index + 1 < len(command):
             index += 1
             word += command[index]
-            started = True
+            started = quoted = True
         elif char == "#" and not started:
             end = command.find("\n", index)
             index = len(command) if end < 0 else end
@@ -79,10 +83,19 @@ def tokens(command: str) -> List[Tuple[str, bool]]:
                     index = end + 1
                     continue
             if started:
+                if read_heredocs and result and result[-1] in HEREDOC_OPERATORS:
+                    heredocs.append((word, quoted, result[-1][0] == "<<-"))
                 result.append((word, False))
-                word, started = "", False
+                word, started, quoted = "", False, False
             if char == "\n":
                 result.append((";", True))
+                if heredocs:
+                    end = heredocs_end(command, index + 1, heredocs)
+                    if end is None:
+                        return tokens(command, read_heredocs=False)
+                    heredocs.clear()
+                    index = end
+                    continue
             elif not char.isspace():
                 operator = next((op for op in OPERATORS if command.startswith(op, index)), char)
                 result.append((operator, True))
@@ -96,6 +109,25 @@ def tokens(command: str) -> List[Tuple[str, bool]]:
     if started:
         result.append((word, False))
     return result
+
+
+def heredocs_end(command: str, start: int, heredocs: List[Tuple[str, bool, bool]]) -> Optional[int]:
+    """Skip literal input, keeping the conservative scan when an unquoted body can run commands."""
+    for delimiter, quoted, strip_tabs in heredocs:
+        if not HEREDOC_WORD.fullmatch(delimiter):
+            return None
+        while start < len(command):
+            end = command.find("\n", start)
+            end = len(command) if end < 0 else end
+            line = command[start:end]
+            start = min(end + 1, len(command))
+            if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                break
+            if not quoted and ("$(" in line or "`" in line or line.endswith("\\")):
+                return None
+        else:
+            return None
+    return start
 
 
 def expand_text(value: str, variables: Dict[str, str]) -> str:

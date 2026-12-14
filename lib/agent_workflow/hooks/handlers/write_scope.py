@@ -117,7 +117,17 @@ def decide(ctx, target: Path) -> Optional[str]:
         allowed.append(ctx.workdir)
     if topic is not None and ctx.task:
         allowed.append(topic / "records" / ctx.task / "delivery.md")
+    state_file = executor_state_file(ctx)
+    if state_file is not None and within(target, state_file):
+        if real(target) == real(topic) / state_file.relative_to(topic):
+            return None
     return None if within_any(target, allowed) else "deny"
+
+
+def executor_state_file(ctx) -> Optional[Path]:
+    if ctx.role == "executor" and ctx.topic_root is not None and paths.valid_task_id(ctx.task):
+        return ctx.topic_root / "records" / "state" / f"{ctx.task}.md"
+    return None
 
 
 def deny_text(ctx, targets: List[str]) -> str:
@@ -130,6 +140,9 @@ def deny_text(ctx, targets: List[str]) -> str:
         places.append(f"робоча тека {ctx.workdir}")
     if ctx.topic_root is not None and ctx.task:
         places.append(f"здача {ctx.topic_root / 'records' / ctx.task / 'delivery.md'}")
+    state_file = executor_state_file(ctx)
+    if state_file is not None:
+        places.append(f"файл стану {state_file}")
     if not places:
         return (f"Запис поза межею ролі: {shown}. Робочу теку й здачу для цієї сесії не задано: писати можна лише в "
                 "тимчасові теки.")

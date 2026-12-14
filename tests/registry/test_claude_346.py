@@ -1,0 +1,190 @@
+import io
+import json
+import os
+from contextlib import redirect_stdout
+from datetime import datetime, timezone
+from unittest import mock
+
+from tests.registry.helpers import ROOT, MANAGER, RegistryTestCase, ev, tool
+from tests.registry.test_registry import alive, role_env
+
+from agent_workflow import cli
+from agent_workflow.commands import doctor, wait
+from agent_workflow.hooks import coordinator
+from agent_workflow.registry import process, store, view
+
+FIXTURE = ROOT / "tests/plugin/fixtures/hooks-claude-346.jsonl"
+SESSION = "executor-session"
+PROMPT = "executor-prompt"
+NOW = datetime(2027, 1, 15, 12, tzinfo=timezone.utc).timestamp()
+RESET = "2027-01-15T17:00:00.000Z"
+
+
+class ClaudeHookRegistryTest(RegistryTestCase):
+    def setUp(self):
+        super().setUp()
+        self.events = {}
+        for line in FIXTURE.read_text(encoding="utf-8").splitlines():
+            event = json.loads(line)
+            self.events[event.pop("case")] = event
+        self.topic = self.make_topic()
+        self.env = role_env("executor", SESSION, MANAGER, "report-3", self.topic)
+        self.now = NOW
+        self.dispatch(ev("UserPromptSubmit", PROMPT, prompt="Review the report."))
+
+    def dispatch(self, event):
+        if isinstance(event, str):
+            event = self.events[event]
+        event = dict(event, session_id=SESSION, cwd=str(self.topic))
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(wait.time, "time", lambda: self.now):
+            code = coordinator.main(["coordinator.py", event["hook_event_name"]],
+                                    stdin=io.StringIO(json.dumps(event)), stdout=output)
+        self.assertEqual(code, 0)
+        return output.getvalue()
+
+    def cli(self, *args):
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_SESSION_ID": MANAGER}), \
+                mock.patch.object(process, "statuses", alive), \
+                mock.patch.object(wait.time, "time", lambda: self.now), redirect_stdout(output):
+            code = cli.main(list(args))
+        self.assertEqual(code, 0)
+        return output.getvalue()
+
+    def wait(self):
+        return json.loads(self.cli("wait", "--children", "--timeout", "0.003", "--json"))
+
+    def agent(self):
+        sessions = json.loads(self.cli("agents", "--mine", "--json"))["sessions"]
+        self.assertEqual([session["session_id"] for session in sessions], [SESSION])
+        return sessions[0]
+
+    def test_interrupt_is_registered_and_wakes_a_running_wait(self):
+        manifest = json.loads((ROOT / "hooks/hooks.json").read_text(encoding="utf-8"))["hooks"]
+        self.assertTrue(doctor.registered_coordinator(manifest, "Interrupt", ROOT))
+        self.assertEqual(self.agent()["state"], "working")
+        with mock.patch.object(wait.time, "sleep", side_effect=lambda _: self.dispatch("interrupt-tool")):
+            result = self.wait()
+        self.assertEqual(result["result"], "event")
+        self.assertEqual(result["events"][0]["state"], "interrupted")
+        self.assertEqual(self.agent()["label"], "хід перервано людиною")
+        self.assertIn("хід перервано людиною", self.cli("agents", "--mine"))
+
+    def test_interrupt_replaces_announced_permission_dialog_and_ignores_late_events(self):
+        self.dispatch("permission-notice")
+        dialog = self.wait()["events"][0]
+        self.assertEqual(dialog["detail"], "dialog:permission_prompt")
+        self.dispatch("interrupt-dialog")
+        interrupted = self.wait()["events"][0]
+        self.assertEqual((interrupted["state"], interrupted["detail"], interrupted["wake"]),
+                         ("interrupted", "permission_denied", dialog["wake"] + 1))
+        for event in ("interrupt-dialog", "permission-notice", tool("PostToolUseFailure", PROMPT, "late"),
+                      ev("Stop", PROMPT), ev("Notification", PROMPT, notification_type="idle_prompt"),
+                      ev("UserPromptSubmit", PROMPT)):
+            self.dispatch(event)
+        self.assertEqual(self.wait()["result"], "idle")
+        self.assertEqual(self.agent()["state"], "interrupted")
+        self.dispatch(ev("UserPromptSubmit", "next", prompt="Continue."))
+        self.dispatch("interrupt-dialog")
+        self.assertEqual(self.agent()["state"], "working")
+
+    def test_limit_wakes_without_stop_summary_and_only_a_new_prompt_resumes(self):
+        self.dispatch("limit-failure")
+        result = self.wait()
+        self.assertEqual(result["result"], "event")
+        end = result["events"][0]
+        self.assertEqual((end["state"], end["confirmed"], end["quota_reset_at"]), ("turn_ended", True, RESET))
+        self.assertIn("очікуваний час скидання ліміту", end["note"])
+        self.dispatch(ev("Notification", PROMPT, notification_type="idle_prompt"))
+        self.dispatch(tool("PostToolUseFailure", PROMPT, "late"))
+        self.dispatch(ev("UserPromptSubmit", PROMPT, prompt="Repeat."))
+        self.assertEqual(self.agent()["quota_reset_at"], RESET)
+        self.assertEqual(self.wait()["result"], "idle")
+        self.now += 5 * 3600
+        expired = self.agent()
+        self.assertEqual((expired["state"], expired["quota_reset_at"]), ("turn_ended", None))
+        self.assertIn("ліміт запитів", expired["note"])
+        self.dispatch(ev("UserPromptSubmit", "continue", prompt="Continue."))
+        resumed = self.agent()
+        self.assertEqual((resumed["state"], resumed["quota_reset_at"], resumed["wake"]), ("working", None, None))
+        self.assertNotIn("ліміт", resumed["note"] or "")
+
+    def test_disabled_auto_resume_removes_the_forecast_with_no_followup_wait(self):
+        self.dispatch("limit-failure")
+        self.assertEqual(self.agent()["quota_reset_at"], RESET)
+        first = self.wait()["events"][0]
+        self.dispatch("limit-disabled")
+        cancelled = self.agent()
+        self.assertEqual((cancelled["state"], cancelled["detail"], cancelled["wake"], cancelled["quota_reset_at"]),
+                         ("needs_human", "quota_disabled", first["wake"], None))
+        self.assertIn("автопродовження вимкнено", cancelled["note"])
+        self.assertNotIn("скинувся", cancelled["note"])
+        self.assertEqual(self.wait()["result"], "idle")
+
+    def test_disabled_notification_can_arrive_before_stop_failure(self):
+        self.dispatch("limit-disabled")
+        announced = self.wait()["events"][0]
+        self.dispatch("limit-failure")
+        cancelled = self.agent()
+        self.assertEqual((cancelled["detail"], cancelled["wake"], cancelled["quota_reset_at"]),
+                         ("quota_disabled", announced["wake"], None))
+        self.assertIn("ліміт запитів", cancelled["note"])
+        self.assertEqual(self.wait()["result"], "idle")
+
+    def test_legacy_quota_notifications_clear_the_forecast(self):
+        for suffix, state in (("fired", "working"), ("stale", "needs_human")):
+            with self.subTest(notification=suffix):
+                prompt = f"limit-{suffix}"
+                self.dispatch(ev("UserPromptSubmit", prompt, prompt="Continue."))
+                self.dispatch(dict(self.events["limit-failure"], prompt_id=prompt))
+                self.assertEqual(self.agent()["quota_reset_at"], RESET)
+                self.dispatch(dict(self.events[f"limit-{suffix}-legacy"], prompt_id=prompt))
+                session = self.agent()
+                self.assertEqual((session["state"], session["quota_reset_at"]), (state, None))
+
+    def test_forecast_accepts_both_limit_wordings_and_validates_time(self):
+        examples = [
+            ("Usage limit reached · continuing automatically at 5pm (UTC)", RESET),
+            ("Usage limit reached · set to continue automatically at 5pm (UTC)", RESET),
+            ("You've hit your limit · resets 12pm (America/New_York)", RESET),
+            ("Usage limit reached · resets Jan 16, 1pm (UTC)", None),
+            ("Usage limit reached · resets 25pm (UTC)", None),
+            ("Usage limit reached · resets 5pm (Invalid/Zone)", None),
+            ("Usage limit reached", None),
+        ]
+        for index, (details, expected) in enumerate(examples):
+            with self.subTest(details=details):
+                prompt = f"quota-{index}"
+                self.dispatch(ev("UserPromptSubmit", prompt, prompt="Continue."))
+                self.dispatch(dict(self.events["limit-failure"], prompt_id=prompt, error_details=details))
+                self.assertEqual(self.agent()["quota_reset_at"], expected)
+        self.dispatch(ev("UserPromptSubmit", "overloaded", prompt="Continue."))
+        self.dispatch(dict(self.events["limit-failure"], prompt_id="overloaded", error="overloaded"))
+        self.assertIsNone(self.agent()["quota_reset_at"])
+
+    def test_permission_notice_has_no_safety_dialog_timer(self):
+        for case in ("permission-dialog", "safety-dialog"):
+            with self.subTest(case=case):
+                prompt = f"prompt-{case}"
+                self.dispatch(ev("UserPromptSubmit", prompt, prompt="Review the report."))
+                self.dispatch(dict(self.events[case], prompt_id=prompt))
+                self.dispatch(dict(self.events["permission-notice"], prompt_id=prompt))
+                self.now += 360
+                self.assertEqual(self.agent()["detail"], "dialog:permission_prompt")
+                self.assertIn("Відповісти на запит може лише людина", self.cli("wait", "--children"))
+        docs = (ROOT / "docs/agents.md").read_text(encoding="utf-8")
+        self.assertIn("Порожній `permission_suggestions`", docs)
+
+    def test_service_subagent_stop_leaves_the_parent_turn_untouched(self):
+        before = store.load(SESSION)
+        self.dispatch("service-subagent")
+        self.assertEqual(store.load(SESSION), before)
+        docs = (ROOT / "docs/agents.md").read_text(encoding="utf-8")
+        self.assertIn("порожнім `agent_type`", docs)
+
+    def test_install_config_and_missing_event_are_documented(self):
+        install = (ROOT / "docs/install.md").read_text(encoding="utf-8")
+        self.assertIn("додай `--config KEY=VALUE` до `claude plugin install`", install)
+        plugin = (ROOT / "docs/plugin.md").read_text(encoding="utf-8")
+        self.assertIn("інший хук відхилив виклик раніше", plugin)

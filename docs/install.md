@@ -93,7 +93,9 @@ $ ~/.claude/plugins/marketplaces/agent-workflow/bin/agent-workflow setup
 - Перший `setup` запускай за повним шляхом: поза сесіями Claude Code команди плагіна в `PATH` немає, а `setup` якраз
   ставить її в `~/.local/bin`. Далі вона сама знаходить встановлену копію плагіна, навіть після оновлення.
 - «6 userConfig options not yet set» — так і має бути: без налаштувань діють типові значення
-  ([параметри](plugin.md#параметри)).
+  ([параметри](plugin.md#параметри)). Під час встановлення Claude Code 2.1.346 підказує два способи їх задати.
+  Для термінала додай `--config KEY=VALUE` до `claude plugin install`, а у відкритій сесії скористайся
+  `/plugin configure agent-workflow@agent-workflow`.
 - Якщо `~/.local/bin` немає в `PATH`, `setup` надрукує рядок `export PATH=…`. Додай його в `~/.zshrc` чи `~/.bashrc` і
   відкрий новий термінал. Іншу теку для команд задає `--bin-dir <тека>`.
 - Якщо задано `CLAUDE_CONFIG_DIR`, перший `setup` —

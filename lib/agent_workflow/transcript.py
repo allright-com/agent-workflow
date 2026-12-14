@@ -4,8 +4,9 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections import defaultdict, deque
 from datetime import datetime
-from typing import Dict, Iterator, List, Optional
+from typing import Dict, Iterator, List, Optional, Tuple
 
 TAIL_LIMIT = 64 << 20
 NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
@@ -54,6 +55,9 @@ def prompt_text(record: dict) -> Optional[str]:
     """Text that starts or joins a turn: a user prompt or a prompt queued while a turn ran."""
     if record.get("isSidechain") or record.get("isCompactSummary") or record.get("isMeta"):
         return None
+    if record.get("type") == "queue-operation" and record.get("operation") == "enqueue":
+        text = record.get("content")
+        return text if isinstance(text, str) else None
     if record.get("type") == "attachment":
         attachment = record.get("attachment")
         if isinstance(attachment, dict) and attachment.get("type") == "queued_command":
@@ -71,6 +75,45 @@ def prompt_text(record: dict) -> Optional[str]:
     texts = [block.get("text") for block in blocks
              if block.get("type") == "text" and isinstance(block.get("text"), str)]
     return "\n".join(texts) if texts else None
+
+
+def prompt_entries(entries: List[dict]) -> Iterator[Tuple[int, dict]]:
+    """Read delivered prompts and queue-only prompts, pairing each enqueue with at most one delivery."""
+    queued = deque()
+    dequeued = defaultdict(deque)
+    prompts = []
+    superseded = set()
+    delivered = set()
+    for index, record in enumerate(entries):
+        text = prompt_text(record)
+        kind = record.get("type")
+        if kind == "queue-operation":
+            if text is not None:
+                queued.append((index, text))
+                prompts.append((index, record))
+            elif record.get("operation") == "dequeue" and queued:
+                enqueued, content = queued.popleft()
+                dequeued[content].append(enqueued)
+            continue
+        if text is None:
+            continue
+        attachment = record.get("attachment") if kind == "attachment" else {}
+        keys = {key for key in (record.get("uuid"), attachment.get("delivery_id"), attachment.get("source_uuid"))
+                if isinstance(key, str) and key}
+        if keys & delivered:
+            delivered.update(keys)
+            continue
+        delivered.update(keys)
+        prompts.append((index, record))
+        if dequeued.get(text):
+            superseded.add(dequeued[text].popleft())
+        elif kind == "attachment":
+            # In-flight commands can be absorbed as an attachment without a dequeue record.
+            match = next((item for item in queued if item[1] == text), None)
+            if match is not None:
+                queued.remove(match)
+                superseded.add(match[0])
+    yield from ((index, record) for index, record in prompts if index not in superseded)
 
 
 def prompt_source(text: Optional[str]) -> Optional[str]:
@@ -112,25 +155,31 @@ def background_launches(entries: List[dict]) -> List[dict]:
     own, and then only its result says so (isAsync, status async_launched, agentId as the task id).
     """
     calls: Dict[str, dict] = {}
-    order: List[str] = []
+    answered = set()
     for index, record in enumerate(entries):
         if record.get("isSidechain"):
             continue
         for block in _blocks(record):
             kind = block.get("type")
             if record.get("type") == "assistant" and kind == "tool_use" and isinstance(block.get("id"), str):
+                tool_id = block["id"]
+                if tool_id in calls:
+                    continue
                 tool_input = block.get("input") if isinstance(block.get("input"), dict) else {}
                 command, description = tool_input.get("command"), tool_input.get("description")
-                calls[block["id"]] = {
-                    "tool_use_id": block["id"], "tool": block.get("name"), "task_id": None,
+                calls[tool_id] = {
+                    "tool_use_id": tool_id, "tool": block.get("name"), "task_id": None,
                     "command": command if isinstance(command, str) else "",
                     "description": description if isinstance(description, str) else "",
                     "record_index": index, "at": timestamp(record), "failed": False, "prompt_id": None,
                     "background": tool_input.get("run_in_background") is True,
                 }
-                order.append(block["id"])
             elif record.get("type") == "user" and kind == "tool_result" and block.get("tool_use_id") in calls:
-                call = calls[block["tool_use_id"]]
+                tool_id = block["tool_use_id"]
+                if tool_id in answered:
+                    continue
+                answered.add(tool_id)
+                call = calls[tool_id]
                 result = record.get("toolUseResult") if isinstance(record.get("toolUseResult"), dict) else {}
                 if result.get("isAsync") is True or result.get("status") == "async_launched":
                     call["background"] = True
@@ -139,13 +188,15 @@ def background_launches(entries: List[dict]) -> List[dict]:
                 call["failed"] = bool(block.get("is_error"))
                 # The tool result carries the id of the prompt whose turn launched the task.
                 call["prompt_id"] = record.get("promptId") if isinstance(record.get("promptId"), str) else None
-    return [calls[key] for key in order if calls[key]["background"]]
+    return [call for call in calls.values() if call["background"]]
 
 
 def prompt_records(entries: List[dict]) -> Dict[str, dict]:
     """Prompt id -> the record that started that turn: source, origin and time."""
     found: Dict[str, dict] = {}
     for index, record in enumerate(entries):
+        if record.get("type") == "queue-operation":
+            continue
         prompt_id = record.get("promptId")
         text = prompt_text(record)
         if not isinstance(prompt_id, str) or text is None or prompt_id in found:
@@ -171,6 +222,8 @@ def notified_tasks(entries: List[dict]) -> Dict[str, dict]:
     """Task id -> fields of its completion notification, from prompts and queued prompts."""
     found: Dict[str, dict] = {}
     for index, record in enumerate(entries):
+        if record.get("type") == "queue-operation":
+            continue
         text = prompt_text(record)
         if text and "<task-notification" in text:
             for fields in notification_blocks(text):
@@ -252,10 +305,11 @@ def turns(entries: List[dict]) -> List[dict]:
     """Turn starts in order: who started each turn and when; notifications carry their task id."""
     found: List[dict] = []
     active = False
+    prompts = {index for index, _ in prompt_entries(entries)}
     for index, record in enumerate(entries):
-        text = prompt_text(record)
+        text = prompt_text(record) if index in prompts else None
         source = prompt_source(text)
-        queued = record.get("type") == "attachment"
+        queued = record.get("type") in ("attachment", "queue-operation")
         if source and (not active or not found) and not queued:
             entry = {"source": source, "record_index": index, "at": timestamp(record)}
             if source == "notification":

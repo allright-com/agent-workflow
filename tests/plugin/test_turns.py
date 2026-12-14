@@ -14,7 +14,7 @@ from tests.plugin.helpers import ROOT, IsolatedTestCase, fake_handler
 from tests.plugin.test_transcript import final, launch, notification, result, taskstop, user_prompt
 
 from agent_workflow.hooks import coordinator
-from agent_workflow.hooks.handlers import answer_first, compaction, pastes, promise, role_context, subagents
+from agent_workflow.hooks.handlers import answer_first, compaction, pastes, promise, role_context, subagents, write_scope
 
 
 def note_text(task_id, tool_use_id):
@@ -238,6 +238,25 @@ class ManagerReplyTest(IsolatedTestCase):
         self.write(self.user("Перевір звіт.", "previous", 7200), queued)
         self.assertIn("Людина мовчала 1 год 11 хв.", self.prompt("Що далі?", "current"))
 
+    def test_uses_human_message_logged_only_as_an_enqueue(self):
+        old = self.user("Review the report.", "previous", 7200)
+        queued = {"type": "queue-operation", "operation": "enqueue", "content": "Check the totals too.",
+                  "timestamp": self.user("", "queued", 4260)["timestamp"]}
+        self.write(old, queued)
+        self.assertIn("Людина мовчала 1 год 11 хв.", self.prompt("Що далі?", "current"))
+
+    def test_midturn_prompt_keeps_the_first_reply_deadline_and_reminders(self):
+        fixture = ROOT / "tests/plugin/fixtures/hooks-claude-346.jsonl"
+        prompts = [event for event in map(json.loads, fixture.read_text(encoding="utf-8").splitlines())
+                   if event["case"] in ("manager-start", "manager-mid-turn")]
+        first, joined = prompts
+        initial = self.hook("UserPromptSubmit", **first)["additionalContext"]
+        self.assertIn("Ліміт часу на відповідь", initial)
+        self.assertEqual(self.hook("UserPromptSubmit", elapsed=299, **joined), {})
+        self.assertEqual(self.bash("pwd", elapsed=301)["permissionDecision"], "deny")
+        self.hook("UserPromptSubmit", elapsed=302, prompt_id="new-prompt", prompt="What changed?")
+        self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=303))
+
     def test_first_prompt_and_short_pause_get_no_summary(self):
         self.write(self.user("Що нового?", "current", 0))
         self.assertNotIn("Людина мовчала", self.prompt("Що нового?", "current"))
@@ -249,7 +268,8 @@ class ManagerReplyTest(IsolatedTestCase):
         for threshold, expect_summary in ((16, False), (15, True), (0, False)):
             with self.subTest(threshold=threshold):
                 os.environ["CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN"] = str(threshold)
-                self.assertEqual("Людина мовчала 15 хв." in self.prompt("Що нового?", "current"), expect_summary)
+                self.assertEqual("Людина мовчала 15 хв." in self.prompt("Що нового?", f"current-{threshold}"),
+                                 expect_summary)
 
     def assert_service_reply(self, context, source):
         for text in (source, "одним рядком", "файл стану", "Чекає від тебе:"):
@@ -443,6 +463,17 @@ class CompactionTest(IsolatedTestCase):
         event = {"source": "compact", "session_id": "22222222-2222-4222-8222-222222222222"}
         context = compaction.handle(event, ctx_for("SessionStart", event))["context"]
         self.assertIn("наступний крок — перевірити C2", context)
+
+    def test_executor_can_write_the_exact_state_file_compaction_reads(self):
+        state = self.topic / "records" / "state" / "report-3.md"
+        text = "Review the totals after compaction."
+        state.parent.mkdir(parents=True)
+        write = {"tool_name": "Write", "cwd": str(self.topic),
+                 "tool_input": {"file_path": str(state), "content": text}}
+        self.assertIsNone(write_scope.handle(write, ctx_for("PreToolUse", write)))
+        state.write_text(text, encoding="utf-8")
+        compact = {"source": "compact"}
+        self.assertIn(text, compaction.handle(compact, ctx_for("SessionStart", compact))["context"])
 
     def test_missing_state_file_is_named(self):
         event = {"source": "compact"}

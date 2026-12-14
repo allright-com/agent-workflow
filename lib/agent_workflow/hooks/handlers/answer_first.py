@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Optional
 
 from agent_workflow import paths, transcript
-from agent_workflow.registry import watch
+from agent_workflow.registry import store, watch
 
 EVENTS = ("UserPromptSubmit", "PreToolUse")
 ORDER = 40
@@ -36,7 +36,8 @@ def handle(event: dict, ctx) -> Optional[dict]:
         return None
     if ctx.event_name == "PreToolUse":
         return time_limit(event, ctx)
-    return on_prompt(event, ctx)
+    with store.Locked(ctx.session_id):
+        return on_prompt(event, ctx)
 
 
 def state_file(ctx) -> Path:
@@ -74,6 +75,8 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
     if source is None:
         return None
     state = load(ctx)
+    if prompt_id and prompt_id in state["turns"]:
+        return None
     context = None
     if source == "human":
         kind = "human"
@@ -124,14 +127,13 @@ def away_summary(event: dict, prompt: str, prompt_id: Optional[str], now: float,
 
 def previous_human_time(path: str, prompt: str, prompt_id: Optional[str], now: float) -> Optional[float]:
     newest = True
-    for record in reversed(transcript.records(path)):
+    entries = list(transcript.prompt_entries(transcript.records(path)))
+    for _, record in reversed(entries):
         payload = record
         if record.get("type") == "attachment":
             payload = record.get("attachment")
             if not isinstance(payload, dict) or payload.get("commandMode") != "prompt" or payload.get("isMeta"):
                 continue
-        elif not isinstance(record.get("message"), dict):
-            continue
         origin = payload.get("origin")
         if (isinstance(origin, dict) and origin.get("kind") not in (None, "human")
                 or record.get("promptSource") == "system"):

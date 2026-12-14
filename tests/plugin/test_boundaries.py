@@ -25,10 +25,9 @@ class ShellTest(IsolatedTestCase):
         self.assertEqual(self.names("sudo -u root env A=1 timeout 5 git status"), [("git", ["status"])])
         self.assertEqual(self.names("nice -n 3 git push"), [("nice", ["-n", "3", "git", "push"])])
 
-    def test_heredoc_body_is_scanned_as_text(self):
+    def test_quoted_heredoc_body_is_data(self):
         heredoc = "cat > f <<'EOF'\ngit push\n> /etc/x\nEOF\necho ok"
-        self.assertEqual(self.names(heredoc), [("cat", []), ("git", ["push"]), ("", []),
-                                             ("EOF", []), ("echo", ["ok"])])
+        self.assertEqual(self.names(heredoc), [("cat", []), ("echo", ["ok"])])
 
     def test_nested_shell_and_substitution(self):
         self.assertIn(("git", ["push"]), self.names("bash -c 'git push'"))
@@ -139,6 +138,37 @@ class WriteScopeTest(IsolatedTestCase):
                       bash("cd ../.. && rm -rf current", self.work),
                       bash("tee ../other/x < a", self.work), edit(self.topic / "nb.ipynb", self.topic, "NotebookEdit")):
             self.assertEqual(self.decide("executor", event)["decision"], "deny", event)
+
+    def test_delivery_heredoc_keeps_the_write_target_and_skips_literal_payload(self):
+        for command in ("cat > records/report-3/delivery.md <<'EOF'", "cat > records/report-3/delivery.md <<EOF",
+                        "cat > records/report-3/delivery.md << 'EOF'", "tee records/report-3/delivery.md <<EOF"):
+            with self.subTest(command=command):
+                delivery = command + "\n# Report\n\n> - Synthetic evidence\nEOF\n"
+                self.assertIsNone(self.decide("executor", bash(delivery, self.topic)))
+                wrong_target = delivery.replace("delivery.md", "brief.md", 1)
+                self.assertEqual(self.decide("executor", bash(wrong_target, self.topic))["decision"], "deny")
+                outside = delivery + "echo x > topic.md"
+                self.assertEqual(self.decide("executor", bash(outside, self.topic))["decision"], "deny")
+
+    def test_heredoc_bodies_preserve_literal_boundaries_across_multiple_inputs(self):
+        command = ("cat <<'FIRST' <<-SECOND > records/report-3/delivery.md\n"
+                   "Example with an unmatched ' quote\n> - Synthetic evidence\nFIRST\n"
+                   "\t> - More data\n\tSECOND\n")
+        self.assertIsNone(self.decide("executor", bash(command, self.topic)))
+        self.assertEqual(self.decide("executor", bash(command + "touch topic.md", self.topic))["decision"], "deny")
+        substituted = "cat <<EOF > records/report-3/delivery.md\n$(touch topic.md)\nEOF"
+        self.assertEqual(self.decide("executor", bash(substituted, self.topic))["decision"], "deny")
+
+    def test_only_the_executor_task_state_file_is_writable(self):
+        directory = self.topic / "records" / "state"
+        directory.mkdir()
+        own = directory / "report-3.md"
+        self.assertIsNone(self.decide("executor", edit(own, self.topic)))
+        self.assertIsNone(self.decide("executor", bash("tee records/state/report-3.md", self.topic)))
+        for role, target in (("executor", directory), ("executor", directory / "report-4.md"), ("researcher", own)):
+            self.assertEqual(self.decide(role, edit(target, self.topic))["decision"], "deny")
+        own.symlink_to(directory / "report-4.md")
+        self.assertEqual(self.decide("executor", edit(own, self.topic))["decision"], "deny")
 
     def test_symlink_inside_workdir_to_outside_is_outside(self):
         outside = self.topic / "current" / "page.md"

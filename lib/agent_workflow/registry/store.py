@@ -18,7 +18,7 @@ from typing import Callable, Dict, Iterator, List, Optional, Tuple
 from agent_workflow import paths
 from agent_workflow.registry import process, states
 
-TIME_KEYS = ("state_since", "stop_at", "last_event_at", "activity_at", "created_at", "updated_at")
+TIME_KEYS = ("state_since", "stop_at", "last_event_at", "activity_at", "created_at", "updated_at", "quota_reset_at")
 SAFE_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 KEEP_DAYS = 14
 PRUNE_EVERY_SEC = 6 * 3600

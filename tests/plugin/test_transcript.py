@@ -157,6 +157,51 @@ class TranscriptTest(IsolatedTestCase):
         self.assertEqual(prompts[NOTE_PROMPT]["source"], "notification")
         self.assertEqual(prompts[NOTE_PROMPT]["task_id"], "b1")
 
+    def test_duplicate_tool_use_id_keeps_its_first_launch_and_matching_result(self):
+        first = launch("tool-one", "sleep 1", "first")
+        second = launch("tool-two", "sleep 2", "second")
+        copy = launch("tool-one", "sleep 3", "replayed tool use")
+        entries = [first, second, result("tool-one", "task-one", "first-prompt"), copy,
+                   result("tool-two", "task-two", "second-prompt")]
+        launches = transcript.background_launches(entries)
+        self.assertEqual([(call["record_index"], call["task_id"], call["prompt_id"], call["command"])
+                          for call in launches], [(0, "task-one", "first-prompt", "sleep 1"),
+                                                 (1, "task-two", "second-prompt", "sleep 2")])
+
+    def test_enqueue_and_delivery_represent_one_message_even_with_identical_text(self):
+        start = user_prompt("Review the report.", "main", origin="human")
+        adjust = "Check the totals too."
+        queued = {"type": "queue-operation", "operation": "enqueue", "content": adjust,
+                  "timestamp": "2026-10-30T03:00:03.000Z"}
+        removed = {"type": "queue-operation", "operation": "remove", "content": adjust,
+                   "reason": "absorbed_mid_turn", "commandUuid": "command-queued", "deliveryId": "delivery-queued"}
+        joined = {"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt",
+                  "source_uuid": "command-queued", "delivery_id": "delivery-queued", "prompt": adjust,
+                  "origin": {"kind": "human"}, "timestamp": "2026-10-30T03:00:03.000Z"},
+                  "timestamp": "2026-10-30T03:00:03.000Z"}
+        entries = [start, queued, removed, joined, joined, dict(queued, timestamp="2026-10-30T03:00:04.000Z")]
+        self.assertEqual([index for index, _ in transcript.prompt_entries(entries)], [0, 3, 5])
+        self.assertEqual([entry["record_index"] for entry in transcript.turns(entries)], [0])
+        self.assertEqual(transcript.turns([start, queued])[0]["joined_by_human_at"], transcript.timestamp(queued))
+        self.assertEqual(transcript.prompt_records(entries)["main"]["record_index"], 0)
+
+    def test_dequeued_message_delivered_as_a_user_record_counts_once(self):
+        direct = user_prompt("Check totals.", "prompt", origin="human")
+        queued = {"type": "queue-operation", "operation": "enqueue", "content": "Check totals."}
+        dequeued = {"type": "queue-operation", "operation": "dequeue"}
+        entries = [queued, dequeued, direct, user_prompt("Check totals.", "second", origin="human")]
+        self.assertEqual([index for index, _ in transcript.prompt_entries(entries)], [2, 3])
+
+    def test_enqueued_completion_remains_pending_until_delivered(self):
+        entries = [user_prompt("Review the report.", HUMAN_PROMPT), launch("tool", "sleep 1", "check"),
+                   result("tool", "task", HUMAN_PROMPT)]
+        delivered = notification("task", "tool", NOTE_PROMPT)
+        entries.append({"type": "queue-operation", "operation": "enqueue",
+                        "content": delivered["message"]["content"]})
+        self.assertEqual([call["task_id"] for call in transcript.pending_background_tasks(self.write(entries))], ["task"])
+        entries += [{"type": "queue-operation", "operation": "dequeue"}, delivered]
+        self.assertEqual(transcript.pending_background_tasks(self.write(entries)), [])
+
     def test_notification_fields(self):
         fields = transcript.notification_fields(notification("b9", "toolu_9", "p")["message"]["content"])
         self.assertEqual((fields["task-id"], fields["tool-use-id"], fields["status"]), ("b9", "toolu_9", "completed"))
