@@ -10,7 +10,8 @@ import time
 from pathlib import Path
 from typing import Optional
 
-from agent_workflow import paths, transcript
+from agent_workflow import paths
+from agent_workflow.hooks.handlers.answer_first import prompt_source
 from agent_workflow.words import plural
 
 EVENTS = ("UserPromptSubmit",)
@@ -30,7 +31,7 @@ def handle(event: dict, ctx) -> Optional[dict]:
     if ctx.role is None or not ctx.config.get("save_pastes") or ctx.topic_root is None:
         return None
     prompt = event.get("prompt")
-    if not isinstance(prompt, str) or transcript.prompt_source(prompt) != "human":
+    if prompt_source(prompt, event) != "human":
         return None
     if len(prompt) < int(ctx.config.get("paste_min_chars") or 0):
         return None

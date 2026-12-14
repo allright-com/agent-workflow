@@ -17,6 +17,20 @@ from agent_workflow.hooks import coordinator
 from agent_workflow.hooks.handlers import answer_first, compaction, pastes, promise, role_context, subagents, write_scope
 
 
+NON_HUMAN_MESSAGES = (
+    ("<cross-session-message>", "session"),
+    ("<agent-message>", "session"),
+    ("Another Claude session sent a message:", "session"),
+    ("[Cross-session idle notice]", "session"),
+    ("<task-notification>", "notification"),
+    ("<system-reminder>", "other"),
+    ("<command-name>", "other"),
+    ("<command-message>", "other"),
+    ("<local-command-stdout>", "other"),
+    ("[Request interrupted", "other"),
+)
+
+
 def note_text(task_id, tool_use_id):
     return notification(task_id, tool_use_id, "p-next")["message"]["content"]
 
@@ -148,6 +162,12 @@ class AnswerFirstTest(IsolatedTestCase):
         entries = [notification("b0", "toolu_0", "p0"), launch("toolu_1", "sleep 1", "aw-followup:result"),
                    result("toolu_1", "b1", "p0"), final("Записав.")]
         self.prompt(entries[0]["message"]["content"], "p0")
+        self.write(entries)
+        self.assertIn("Службове", self.prompt(note_text("b1", "toolu_1"), "p2")["context"])
+
+    def test_cross_session_launch_stays_service_when_only_the_transcript_is_available(self):
+        entries = [user_prompt("Another Claude session sent a message: Inspect the report.", "peer"),
+                   launch("toolu_1", "sleep 1", "aw-followup:result"), result("toolu_1", "b1", "peer")]
         self.write(entries)
         self.assertIn("Службове", self.prompt(note_text("b1", "toolu_1"), "p2")["context"])
 
@@ -299,6 +319,60 @@ class ManagerReplyTest(IsolatedTestCase):
                    self.user("[Cross-session idle notice] Готово.", "service", 1))
         self.assertIn("Людина мовчала 1 год 2 хв.", self.prompt("Що нового?", "current"))
 
+    def test_non_human_prefixes_do_not_save_pastes_or_start_the_deadline(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        os.environ["CLAUDE_PLUGIN_OPTION_PASTE_MIN_CHARS"] = "200"
+        paste_dir = self.topic / "input" / "pastes"
+        human = " \nKeep the original whitespace.\n" + "x" * 200
+        self.assertIn("Повідомлення людини", self.prompt(human, "human"))
+        saved, = paste_dir.glob("*.md")
+        self.assertEqual(saved.read_text(encoding="utf-8"), human + "\n")
+        self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
+        for index, (prefix, source) in enumerate(NON_HUMAN_MESSAGES):
+            with self.subTest(prefix=prefix):
+                files_before = set(paste_dir.glob("*.md"))
+                context = self.prompt(" \n" + prefix + "x" * 200, f"service-{index}")
+                if source == "session":
+                    self.assertIn("повідомлення з іншої сесії", context)
+                elif source == "notification":
+                    self.assertIn("сповіщення фонової задачі", context)
+                self.assertNotIn("Повідомлення людини", context)
+                self.assertNotIn("Ліміт часу на відповідь", context)
+                self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
+                self.assertEqual(set(paste_dir.glob("*.md")), files_before)
+
+    def test_explicit_service_origin_does_not_count_as_human(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        os.environ["CLAUDE_PLUGIN_OPTION_PASTE_MIN_CHARS"] = "200"
+        prompt = "Service payload. " + "x" * 200
+        output = self.hook("UserPromptSubmit", prompt=prompt, origin={"kind": "task-notification"})
+        self.assertIn("сповіщення фонової задачі", output["additionalContext"])
+        self.assertFalse((self.topic / "input" / "pastes").exists())
+        self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
+
+    def test_recovery_filters_service_prefixes_before_selecting_latest_human_words(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_COMPACT_HUMAN_MESSAGES"] = "1"
+        human = self.user("Keep the human decision.", "human", 60, origin="human")
+        for prefix, _ in NON_HUMAN_MESSAGES:
+            with self.subTest(prefix=prefix):
+                # A service prompt can appear in a transcript record with human origin.
+                service = self.user(" \n" + prefix + " Service payload.", "service", 30, origin="human")
+                self.write(human, service)
+                context = self.hook("SessionStart", source="compact")["additionalContext"]
+                self.assertNotIn("Service payload.", context)
+                self.assertIn("Keep the human decision.", context)
+
+    def test_invalid_minute_options_keep_the_default_pause_and_deadline(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN"] = "1.9"
+        os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "0.5"
+        self.write(self.user("Previous message.", "previous", 65 * 60))
+        self.assertIn("Людина мовчала 1 год 5 хв.", self.prompt("Current message.", "current"))
+        self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=299))
+        self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
+        self.write(self.user("Current message.", "current", 2 * 60))
+        context = self.hook("UserPromptSubmit", elapsed=301, prompt="Next message.", prompt_id="next")
+        self.assertNotIn("Людина мовчала", context["additionalContext"])
+
     def test_default_deadline_denies_bash_at_five_minutes_and_zero_disables_it(self):
         self.prompt("Перевір звіт.", "current")
         self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=299))
@@ -307,6 +381,17 @@ class ManagerReplyTest(IsolatedTestCase):
         self.assertIn("5 хв", late["permissionDecisionReason"])
         os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "0"
         self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
+
+    def test_manager_deadline_spares_subagent_tools_with_the_same_session_id(self):
+        self.prompt("Review the report.", "current")
+        for tool_name, fields, decision in (
+                ("Read", {"file_path": str(self.path)}, None), ("mcp__sample__get", {}, "allow")):
+            with self.subTest(tool=tool_name):
+                output = self.hook("PreToolUse", 301, agent_id="helper", agent_type="reader",
+                                   tool_name=tool_name, tool_input=fields)
+                self.assertEqual(output.get("permissionDecision"), decision)
+                output = self.hook("PreToolUse", 301, tool_name=tool_name, tool_input=fields)
+                self.assertEqual(output.get("permissionDecision"), "deny")
 
     def test_explicit_deadline_applies_only_to_manager(self):
         os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "5"

@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Dict, Mapping, Optional
 
@@ -37,6 +38,7 @@ BOUNDS = {
 ENV_PREFIX = "CLAUDE_PLUGIN_OPTION_"
 PLUGIN_ID = "agent-workflow@agent-workflow"
 LAUNCH_OPTIONS = ("executor_model", "researcher_model", "manager_model", "autocompact_window")
+MINUTE_OPTIONS = ("turn_time_limit_min", "away_summary_min")
 
 
 def _parse(key: str, raw: str) -> object:
@@ -60,8 +62,16 @@ def _parse(key: str, raw: str) -> object:
         raise ValueError(raw)
     if isinstance(default, str):
         return raw.strip()
-    value = float(raw)
     low, high = BOUNDS[key]
+    if key in MINUTE_OPTIONS:
+        try:
+            minutes = Decimal(raw)
+        except InvalidOperation as error:
+            raise ValueError(raw) from error
+        if not minutes.is_finite() or not low <= minutes <= high or minutes != int(minutes):
+            raise ValueError(raw)
+        return int(minutes)
+    value = float(raw)
     if not low <= value <= high:
         raise ValueError(raw)
     if key == "autocompact_window" and value and (value < 100_000 or not value.is_integer()):
@@ -85,9 +95,7 @@ def load(environ: Optional[Mapping[str, str]] = None, problems: Optional[list] =
     return values
 
 
-def load_launch_options(environ: Optional[Mapping[str, str]] = None) -> Dict[str, object]:
-    """Explicit launch options from the environment or Claude Code's user settings."""
-    environ = os.environ if environ is None else environ
+def _saved_options(environ: Mapping[str, str]) -> dict:
     directory = environ.get("CLAUDE_CONFIG_DIR")
     settings = (Path(directory).expanduser() if directory else Path.home() / ".claude") / "settings.json"
     # A terminal or Bash tool may lack the option variables exported for plugin hooks.
@@ -96,9 +104,30 @@ def load_launch_options(environ: Optional[Mapping[str, str]] = None) -> Dict[str
         saved = data["pluginConfigs"][PLUGIN_ID]["options"]
     except (OSError, ValueError, KeyError, TypeError):
         saved = {}
-    if not isinstance(saved, dict):
-        saved = {}
+    return saved if isinstance(saved, dict) else {}
 
+
+def minute_option_problems(environ: Optional[Mapping[str, str]] = None) -> list:
+    """Invalid minute options for diagnostics, with hook environment values taking precedence."""
+    environ = os.environ if environ is None else environ
+    saved = _saved_options(environ)
+    problems = []
+    for key in MINUTE_OPTIONS:
+        variable = ENV_PREFIX + key.upper()
+        if variable not in environ and key not in saved:
+            continue
+        raw = environ.get(variable, saved.get(key))
+        try:
+            _parse(key, str(raw))
+        except ValueError:
+            problems.append(f"{key}={raw!r}")
+    return problems
+
+
+def load_launch_options(environ: Optional[Mapping[str, str]] = None) -> Dict[str, object]:
+    """Explicit launch options from the environment or Claude Code's user settings."""
+    environ = os.environ if environ is None else environ
+    saved = _saved_options(environ)
     options = {}
     for key in LAUNCH_OPTIONS:
         raw = environ.get(ENV_PREFIX + key.upper(), saved.get(key))

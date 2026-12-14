@@ -96,7 +96,8 @@ def check(marker: Path, event: dict):
     log = transcript_path(event)
     records = after_compaction(log) if log else None
     cwd = Path(event.get("cwd") or Path.cwd())
-    if records is None or finished_read(records, brief, cwd):
+    complete, unread = (True, "") if records is None else finished_read(records, brief, cwd)
+    if complete:
         marker.unlink(missing_ok=True)
         return None
     if event["tool_name"] == "Bash" and whole_cat(event["tool_input"], brief, cwd):
@@ -104,9 +105,10 @@ def check(marker: Path, event: dict):
 
     data["denials"] = denials + 1
     paths.atomic_write_json(marker, data)
-    return {"decision": "deny", "reason": (
-        f"Після стиснення перша дія — прочитай цілком своє доручення `{brief}` через Read без offset і limit. "
-        "Потім повтори дію.")}
+    reason = f"Після стиснення перша дія — прочитай цілком своє доручення `{brief}` через Read без offset і limit."
+    if unread:
+        reason += f" {unread} Прочитай пропущені рядки частинами або виконай окремий `cat` цього файла."
+    return {"decision": "deny", "reason": reason + " Потім повтори дію."}
 
 
 def after_compaction(log: str):
@@ -118,9 +120,9 @@ def after_compaction(log: str):
     return None
 
 
-def finished_read(entries: list, brief: Path, cwd: Path) -> bool:
+def read_results(entries: list, brief: Path, cwd: Path):
     # Tool calls can share a batch. Wait for a successful result before releasing other calls.
-    reads = set()
+    reads = {}
     for entry in entries:
         if entry.get("isSidechain"):
             continue
@@ -128,26 +130,90 @@ def finished_read(entries: list, brief: Path, cwd: Path) -> bool:
         parts = message.get("content") if isinstance(message, dict) else None
         if not isinstance(parts, list):
             continue
-        for part in parts:
-            if not isinstance(part, dict):
-                continue
-            if entry.get("type") == "assistant" and part.get("type") == "tool_use":
+        if entry.get("type") == "assistant":
+            location = Path(entry.get("cwd") or cwd)
+            for part in parts:
+                if not isinstance(part, dict) or part.get("type") != "tool_use":
+                    continue
                 fields, call_id = part.get("input"), part.get("id")
                 if not isinstance(fields, dict) or not isinstance(call_id, str):
                     continue
-                location = Path(entry.get("cwd") or cwd)
-                if part.get("name") == "Read" and "offset" not in fields and "limit" not in fields:
-                    if is_brief(fields.get("file_path"), brief, location):
-                        reads.add(call_id)
+                if part.get("name") == "Read" and is_brief(fields.get("file_path"), brief, location):
+                    reads[call_id] = "offset" not in fields and "limit" not in fields
                 if part.get("name") == "Bash" and whole_cat(fields, brief, location):
-                    reads.add(call_id)
-            elif entry.get("type") == "user" and part.get("type") == "tool_result":
+                    reads[call_id] = True
+        elif entry.get("type") == "user":
+            results = [part for part in parts if isinstance(part, dict) and part.get("type") == "tool_result"]
+            result = entry.get("toolUseResult")
+            if not isinstance(result, dict):
+                result = {}
+            # Entry-level metadata is ambiguous when the record holds several results.
+            metadata = None if result and len(results) > 1 else result
+            for part in results:
                 call_id = part.get("tool_use_id")
-                if isinstance(call_id, str) and call_id in reads:
-                    if not part.get("is_error"):
-                        return True
-                    reads.discard(call_id)
-    return False
+                if not isinstance(call_id, str):
+                    continue
+                unbounded = reads.pop(call_id, None)
+                if unbounded is not None and not part.get("is_error"):
+                    yield unbounded, part, metadata
+
+
+def finished_read(entries: list, brief: Path, cwd: Path) -> tuple[bool, str]:
+    covered = []
+    total = None
+    incomplete = False
+    for unbounded, part, result in read_results(entries, brief, cwd):
+        if result is None:
+            incomplete = True
+            continue
+        file = result.get("file")
+        if not isinstance(file, dict):
+            file = {}
+        first = file.get("startLine", 1 if unbounded else None)
+        count, size = file.get("numLines"), file.get("totalLines")
+        if type(size) is int and size >= 0 and size != total:
+            total, covered = size, []
+        if truncated_result(part, result, file):
+            incomplete = True
+            continue
+        known_counts = type(count) is int and type(size) is int
+        if type(first) is int and first >= 1 and known_counts and 0 <= count <= size - first + 1:
+            if first == 1 and count == size:
+                return True, ""
+            if count:
+                covered.append((first, first + count - 1))
+            incomplete = True
+        elif (type(first) is int and first > 1) or (known_counts and count != size):
+            incomplete = True
+        elif unbounded:
+            return True, ""
+    if total is not None and total > 0:
+        gaps = missing_ranges(covered, total)
+        if not gaps:
+            return True, ""
+        return False, f"Не підтверджено читання рядків {', '.join(gaps)}."
+    if incomplete:
+        return False, "Журнал позначає читання неповним і не дає визначити пропущені рядки."
+    return False, ""
+
+
+def truncated_result(part: dict, result: dict, file: dict) -> bool:
+    content = part.get("content")
+    return (any(data.get(flag) is True for data in (part, result, file)
+                for flag in ("truncated", "isTruncated", "is_truncated"))
+            or isinstance(content, str) and content.startswith("<persisted-output>"))
+
+
+def missing_ranges(covered: list, total: int) -> list:
+    gaps = []
+    next_line = 1
+    for first, last in sorted(covered):
+        if first > next_line:
+            gaps.append((next_line, first - 1))
+        next_line = max(next_line, last + 1)
+    if next_line <= total:
+        gaps.append((next_line, total))
+    return [str(first) if first == last else f"{first}–{last}" for first, last in gaps]
 
 
 def whole_cat(fields: dict, brief: Path, cwd: Path) -> bool:

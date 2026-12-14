@@ -4,7 +4,7 @@ A turn started by the human gets the answer first. A completion notification of 
 was launched in the human's turn, or in a turn that continued it, and that is `agent-workflow wait` or
 has `aw-followup:result` in its description, continues the human's request: the full result goes there.
 The manager summarizes changes after a long human pause and gives a short reply to service turns.
-The time limit stops tools in the manager's human turns.
+The time limit stops the manager's own tools in human turns.
 """
 from __future__ import annotations
 
@@ -61,17 +61,28 @@ def save(ctx, state: dict) -> None:
     paths.atomic_write_json(state_file(ctx), state)
 
 
-def prompt_source(text: Optional[str]) -> Optional[str]:
-    if text and text.lstrip().startswith(SESSION_MESSAGE_PREFIXES):
+def prompt_source(text: Optional[str], record: Optional[dict] = None) -> Optional[str]:
+    """Classify prompt text and any available provenance metadata."""
+    source = transcript.prompt_source(text)
+    if isinstance(text, str) and text.lstrip().startswith(SESSION_MESSAGE_PREFIXES):
         return "session"
-    return transcript.prompt_source(text)
+    if source != "human" or record is None:
+        return source
+    payload = record.get("attachment") if record.get("type") == "attachment" else record
+    if not isinstance(payload, dict) or payload.get("isMeta") or record.get("promptSource") == "system":
+        return "other"
+    origin = payload.get("origin")
+    kind = origin.get("kind") if isinstance(origin, dict) else None
+    if kind == "task-notification":
+        return "notification"
+    return "human" if kind in (None, "human") else "other"
 
 
 def on_prompt(event: dict, ctx) -> Optional[dict]:
     prompt = event.get("prompt") if isinstance(event.get("prompt"), str) else ""
     prompt_id = event.get("prompt_id") if isinstance(event.get("prompt_id"), str) else None
     now = time.time()
-    source = prompt_source(prompt)
+    source = prompt_source(prompt, event)
     if source is None:
         return None
     state = load(ctx)
@@ -132,14 +143,10 @@ def previous_human_time(path: str, prompt: str, prompt_id: Optional[str], now: f
         payload = record
         if record.get("type") == "attachment":
             payload = record.get("attachment")
-            if not isinstance(payload, dict) or payload.get("commandMode") != "prompt" or payload.get("isMeta"):
+            if not isinstance(payload, dict) or payload.get("commandMode") != "prompt":
                 continue
-        origin = payload.get("origin")
-        if (isinstance(origin, dict) and origin.get("kind") not in (None, "human")
-                or record.get("promptSource") == "system"):
-            continue
         text = transcript.prompt_text(record)
-        if text is None or prompt_source(text) != "human":
+        if prompt_source(text, record) != "human":
             continue
         logged_id = record.get("promptId") or payload.get("promptId")
         if prompt_id and logged_id == prompt_id:
@@ -177,10 +184,13 @@ def _classify_fields(fields: dict, entries: list, state: dict):
     label = label_of(launch.get("description") or "", launch.get("command") or "")
     if not marked:
         return "service", label
-    launched_in = state["turns"].get(launch.get("prompt_id") or "", {}).get("kind")
+    prompt_id = launch.get("prompt_id") or ""
+    launched_in = state["turns"].get(prompt_id, {}).get("kind")
     if launched_in is None:
-        started_by = transcript.prompt_records(entries).get(launch.get("prompt_id") or "", {}).get("source")
-        launched_in = "human" if started_by == "human" else None
+        start = transcript.prompt_records(entries).get(prompt_id)
+        if start is not None:
+            record = entries[start["record_index"]]
+            launched_in = prompt_source(transcript.prompt_text(record), record)
     return ("result" if launched_in in ("human", "result") else "service"), label
 
 
@@ -206,7 +216,7 @@ def manager_service_text(source: str) -> str:
 
 
 def time_limit(event: dict, ctx) -> Optional[dict]:
-    if ctx.role != "manager":
+    if ctx.role != "manager" or event.get("agent_id"):
         return None
     limit = int(ctx.config.get("turn_time_limit_min") or 0)
     if not limit:

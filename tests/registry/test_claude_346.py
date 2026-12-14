@@ -183,6 +183,30 @@ class ClaudeHookRegistryTest(RegistryTestCase):
         docs = (ROOT / "docs/agents.md").read_text(encoding="utf-8")
         self.assertIn("порожнім `agent_type`", docs)
 
+    def test_subagent_interrupt_with_the_parent_session_id_does_not_wake_wait(self):
+        for shares_prompt in (True, False):
+            parent_prompt = f"parent-{shares_prompt}"
+            with self.subTest(shares_prompt=shares_prompt):
+                self.dispatch(ev("UserPromptSubmit", parent_prompt, prompt="Continue."))
+                before = store.load(SESSION)
+                self.dispatch(dict(self.events["interrupt-tool"],
+                                   prompt_id=parent_prompt if shares_prompt else "subagent-prompt",
+                                   agent_id="reader-1", agent_type="reader"))
+                self.assertEqual(store.load(SESSION), before)
+                self.assertEqual(self.wait()["result"], "timeout")
+        self.dispatch(tool("PreToolUse", parent_prompt, "parent-tool"))
+        self.assertEqual(self.agent()["state"], "working")
+
+    def test_next_parent_tool_resumes_after_interrupt_without_a_new_prompt(self):
+        self.dispatch("interrupt-tool")
+        self.assertEqual(self.wait()["result"], "event")
+        self.assertEqual(self.agent()["detail"], "stop")
+        self.dispatch(dict(tool("PreToolUse", PROMPT, "child-tool"), agent_id="reader-1"))
+        self.assertEqual(self.agent()["state"], "interrupted")
+        self.dispatch(tool("PreToolUse", PROMPT, "parent-tool"))
+        self.assertEqual(self.agent()["state"], "working")
+        self.assertEqual(self.wait()["result"], "timeout")
+
     def test_install_config_and_missing_event_are_documented(self):
         install = (ROOT / "docs/install.md").read_text(encoding="utf-8")
         self.assertIn("додай `--config KEY=VALUE` до `claude plugin install`", install)

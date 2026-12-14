@@ -164,6 +164,8 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
     `stop_continued(record)` answers whether the hooks of the last Stop continued the turn (from the
     transcript); it is asked only when a tool event arrives after a Stop of the same turn.
     """
+    if name == "Interrupt" and event.get("agent_id"):
+        return None, None
     created = record is None
     record = new_record(facts, now) if created else _copy(record)
     for key in IDENTITY:
@@ -252,6 +254,8 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
         return ignore("event of an earlier process")
     if _older_turn(record, prompt):
         return ignore("older turn")
+    if state == INTERRUPTED and event.get("agent_id"):
+        return ignore("subagent event after interrupt")
 
     if name == "UserPromptSubmit":
         if seen_prompt or (prompt and prompt in (record.get("recent_turns") or [])):
@@ -265,7 +269,8 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
         if _digest("UserPromptSubmit", prompt) in record["seen_prompts"]:
             return ignore("older turn")
     new_turn = bool(prompt) and prompt not in (record.get("recent_turns") or [])
-    if state == INTERRUPTED and not new_turn:
+    # A fresh tool start shows the parent is working; late results can belong to the interrupted tool.
+    if state == INTERRUPTED and not new_turn and name != "PreToolUse":
         return ignore("turn interrupted")
     if new_turn:
         # The prompt event of this turn was missed; the turn is running all the same.

@@ -9,9 +9,10 @@ import re
 from pathlib import Path
 from typing import List, Optional
 
-from agent_workflow import paths
-from agent_workflow.compact_words import clip_recovery, recent_words, recovery_with_words, redact_secrets
+from agent_workflow import paths, transcript
+from agent_workflow.compact_words import Word, clip_recovery, human_word, recovery_with_words, redact_secrets
 from agent_workflow.hooks.handlers import pastes
+from agent_workflow.hooks.handlers.answer_first import prompt_source
 from agent_workflow.records.criteria import prose_lines
 from agent_workflow.records.documents import RecordError
 from agent_workflow.records.storage import read_bytes
@@ -52,7 +53,7 @@ def handle(event: dict, ctx) -> Optional[dict]:
         return None
 
     budget = ctx.context_remaining_chars
-    words = recent_words(event.get("transcript_path"), int(ctx.config["compact_human_messages"]))
+    words = recent_human_words(event.get("transcript_path"), int(ctx.config["compact_human_messages"]))
     reviews = ""
     if ctx.role == "manager" and ctx.topic_root is not None and not event.get("agent_id"):
         reviews = fit_reviews(open_reviews(ctx.topic_root), budget // 2 if words else budget)
@@ -65,6 +66,17 @@ def handle(event: dict, ctx) -> Optional[dict]:
     else:
         recovery = clip_recovery(recovery, budget)
     return {"context": "\n\n".join(part for part in (reviews, recovery) if part)}
+
+
+def recent_human_words(path: object, count: int) -> List[Word]:
+    if not count or not isinstance(path, str) or not path:
+        return []
+    words = []
+    for record in transcript.records(path):
+        word = human_word(record)
+        if word is not None and prompt_source(word[1], record) == "human":
+            words.append(word)
+    return sorted(words, key=lambda word: word[0])[-count:]
 
 
 def saved_pastes(ctx, words):

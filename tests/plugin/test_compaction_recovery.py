@@ -77,6 +77,11 @@ class RereadTest(CompactionCase):
             {"type": "tool_result", "tool_use_id": call_id, "content": "assignment", **fields},
         ]}}
 
+    def read(self, call_id, file, **fields):
+        result = self.result(call_id)
+        result["toolUseResult"] = {"type": "text", "file": file}
+        self.append(self.use("Read", call_id, dict(file_path=str(self.brief), **fields)), result)
+
     def test_card_first_and_mutating_tools_wait_in_both_task_roles(self):
         for role in ("executor", "researcher"):
             with self.subTest(role=role):
@@ -109,6 +114,36 @@ class RereadTest(CompactionCase):
         self.append(self.result("current"))
         self.assertEqual(self.pre(), {})
         self.assertFalse(marker.exists())
+
+    def test_truncated_unbounded_read_reports_missing_lines_and_accepts_complete_chunks(self):
+        marker = self.arm()
+        self.read("page-one", {"startLine": 1, "numLines": 2000, "totalLines": 2003})
+        result = self.pre()
+        self.assertEqual(result.get("permissionDecision"), "deny", result)
+        self.assertIn("2001–2003", result["permissionDecisionReason"])
+        self.assertIn("частинами", result["permissionDecisionReason"])
+        self.assertIn("`cat`", result["permissionDecisionReason"])
+        self.read("page-three", {"startLine": 2003, "numLines": 1, "totalLines": 2003},
+                  offset=2003, limit=1)
+        result = self.pre()
+        self.assertEqual(result.get("permissionDecision"), "deny", result)
+        self.assertIn("2001–2002", result["permissionDecisionReason"])
+        self.read("page-two", {"startLine": 2001, "numLines": 2, "totalLines": 2003},
+                  offset=2001, limit=2)
+        self.assertEqual(self.pre(), {})
+        self.assertFalse(marker.exists())
+
+    def test_truncation_flag_keeps_gate_until_a_complete_result(self):
+        self.arm()
+        self.read("truncated", {"startLine": 1, "numLines": 4, "totalLines": 4, "truncated": True})
+        result = self.pre()
+        self.assertEqual(result.get("permissionDecision"), "deny", result)
+        self.assertIn("1–4", result["permissionDecisionReason"])
+        command = f"cat -- {shlex.quote(str(self.brief))}"
+        self.assertEqual(self.pre(fields={"command": command}), {})
+        self.denied()
+        self.append(self.use("Bash", "full-cat", {"command": command}), self.result("full-cat"))
+        self.assertEqual(self.pre(), {})
 
     def test_connector_allow_waits_for_the_brief_reread(self):
         tool = "mcp__sample__update_item"

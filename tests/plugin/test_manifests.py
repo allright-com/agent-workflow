@@ -2,7 +2,7 @@ import json
 import re
 import unittest
 
-from tests.plugin.helpers import ROOT
+from tests.plugin.helpers import IsolatedTestCase, ROOT
 
 from agent_workflow import config
 
@@ -54,3 +54,33 @@ class ManifestTest(unittest.TestCase):
     def test_changelog_names_current_version(self):
         version = load(".claude-plugin/plugin.json")["version"]
         self.assertRegex((ROOT / "CHANGELOG.md").read_text(encoding="utf-8"), rf"(?m)^## {re.escape(version)}\b")
+
+
+class MinuteOptionsTest(IsolatedTestCase):
+    def test_minute_parameters_reject_fractional_and_invalid_values(self):
+        for key, default, maximum in (("turn_time_limit_min", 5, 240), ("away_summary_min", 60, 525600)):
+            variable = "CLAUDE_PLUGIN_OPTION_" + key.upper()
+            for raw in ("0.5", "1.9", "1.0000000000000000001", "-1", str(maximum + 1), "nan", "inf", "no"):
+                with self.subTest(key=key, value=raw):
+                    problems = []
+                    self.assertEqual(config.load({variable: raw}, problems)[key], default)
+                    self.assertEqual(problems, [f"{key}={raw!r}"])
+            for raw in ("0", "1", "5", str(maximum)):
+                with self.subTest(key=key, value=raw):
+                    problems = []
+                    self.assertEqual(config.load({variable: raw}, problems)[key], int(raw))
+                    self.assertEqual(problems, [])
+
+    def test_minute_option_diagnostics_check_saved_values_and_explicit_overrides(self):
+        settings = {"pluginConfigs": {config.PLUGIN_ID: {"options": {
+            "turn_time_limit_min": 0.5, "away_summary_min": "1.9", "paste_min_chars": "unrelated",
+        }}}}
+        (self.tmp / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+        environment = {"CLAUDE_CONFIG_DIR": str(self.tmp)}
+        self.assertEqual(config.minute_option_problems(environment),
+                         ["turn_time_limit_min=0.5", "away_summary_min='1.9'"])
+        environment.update(CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN="0",
+                           CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN="broken")
+        self.assertEqual(config.minute_option_problems(environment), ["away_summary_min='broken'"])
+        environment["CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN"] = "60"
+        self.assertEqual(config.minute_option_problems(environment), [])
