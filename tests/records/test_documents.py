@@ -68,6 +68,22 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(check_brief(text.replace("## Читач", "## Інший розділ"))["code"], 1)
         self.assertEqual(check_brief(text + "\n<missing detail>\n")["code"], 1)
 
+    def test_author_addresses_pass_but_placeholders_still_fail_task_checks(self):
+        example = REPO / "examples/small-task"
+        author = 'Використай `git commit --author="Sample Author <sample+git@example.test>"`.\n'
+        brief = (example / "brief.md").read_text(encoding="utf-8").replace(
+            "## Що зробити\n\n", f"## Що зробити\n\n{author}\n", 1)
+        delivery = (example / "delivery.md").read_text(encoding="utf-8").replace(
+            "## Що зроблено\n\n", f"## Що зроблено\n\n{author}\n", 1)
+        self.assertEqual(check_brief(brief)["code"], 0)
+        self.assertEqual(check_delivery(delivery, brief)["code"], 0)
+
+        filler = "\nОнови <шлях до файла> для автора.\n"
+        for checked in (check_brief(brief + filler), check_delivery(delivery + filler, brief)):
+            self.assertEqual(checked["code"], 1)
+            self.assertIn("<шлях до файла>", " ".join(checked["errors"]))
+            self.assertNotIn("<sample+git@example.test>", " ".join(checked["errors"]))
+
     def test_zero_expectation_requires_positive_control(self):
         text = (REPO / "examples/small-task/brief.md").read_text(encoding="utf-8")
         text = text[:text.index("## Критерій приймання")] + "## Критерій приймання\n\nC1. `grep -c missing delivery.md` → 0.\n"

@@ -15,7 +15,7 @@ STATUSES = {
 }
 FIELDS = ("kind", "format", "id", "owner", "status")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
-FILLER = re.compile(r"<[^<>\n]+>")
+FILLER = re.compile(r"<(?![^\s<>@]+@[\w-]+(?:\.[\w-]+)*>)[^<>\n]+>")
 
 
 class RecordError(Exception):
