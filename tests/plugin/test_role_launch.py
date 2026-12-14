@@ -1,5 +1,6 @@
 import json
 import os
+from pathlib import Path
 from unittest import mock
 
 from tests.plugin.helpers import IsolatedTestCase
@@ -51,6 +52,24 @@ class RoleLaunchTest(IsolatedTestCase):
             with self.subTest(role=role):
                 command = self.plan("start", role)["command"]
                 self.assertEqual(command[-2:], ["--model", model])
+
+    def test_role_launch_combines_model_permissions_and_attribution(self):
+        self.save_options(manager_model="opus", executor_model="haiku", researcher_model="opus")
+        for launcher, role, model, allowed in (
+                ("start", "manager", "opus", "Bash(agent-workflow *)"),
+                ("spawn", "executor", "haiku", "Edit"),
+                ("spawn", "researcher", "opus", "WebSearch")):
+            with self.subTest(launcher=launcher, role=role):
+                command = self.plan(launcher, role)["command"]
+                self.assertEqual(command[command.index("--model") + 1], model)
+                settings_path = Path(command[command.index("--settings") + 1])
+                self.assertEqual(settings_path.name, f"{role}.settings.json")
+                settings = json.loads(settings_path.read_text(encoding="utf-8"))
+                self.assertIn(allowed, settings["permissions"]["allow"])
+                self.assertEqual(settings["env"]["CLAUDE_CODE_SUBAGENT_MODEL"], "sonnet")
+                self.assertEqual(settings["attribution"], {
+                    "commit": "Assisted-by: Claude Code", "pr": "", "sessionUrl": False,
+                })
 
     def test_saved_option_environment_and_cli_model_precedence(self):
         self.save_options(executor_model="haiku")
