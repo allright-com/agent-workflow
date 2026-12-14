@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from tests.registry.helpers import EXEC_A, ev, stop, tool
+from tests.registry.helpers import EXEC_A, ROOT, ev, stop, tool
 
 from agent_workflow.registry import states, store
 
@@ -339,6 +339,39 @@ class WriteFrequencyTest(unittest.TestCase):
         before = run.record
         run(tool("PreToolUse", "p1", "first"))
         self.assertEqual(run.record, before)
+
+    def test_tool_start_history_is_bounded_and_replays_respect_turns(self):
+        run = Run()
+        for index in range(1001):
+            run(tool("PreToolUse", "first-turn", f"call-{index}"))
+            run.record = store.from_disk(json.loads(json.dumps(store.to_disk(run.record), sort_keys=True)))
+        self.assertEqual(len(run.record["seen_tool_starts"]), 256)
+        run(ev("Interrupt", "first-turn", reason="stop"))
+        run(tool("PreToolUse", "first-turn", "call-800"))
+        self.assertEqual(run.record["state"], states.INTERRUPTED)
+        run(tool("PreToolUse", "first-turn", "call-0"))
+        self.assertEqual(run.record["state"], states.WORKING)
+        for index in range(20):
+            run(ev("UserPromptSubmit", f"next-{index}"))
+        run(ev("Interrupt", "next-19", reason="stop"))
+        run(tool("PreToolUse", "first-turn", "call-0"))
+        self.assertEqual((run.record["state"], run.record["turn"]), (states.INTERRUPTED, "next-19"))
+        run(tool("PreToolUse", "next-19", "call-1000"))
+        self.assertEqual(run.record["state"], states.INTERRUPTED)
+        run(tool("PreToolUse", "next-19", "new-call"))
+        self.assertEqual(run.record["state"], states.WORKING)
+
+    def test_missing_tool_id_cannot_resume_the_interrupted_turn_and_is_documented(self):
+        run = Run()
+        run(ev("UserPromptSubmit", "p1"), ev("PreToolUse", "p1"), ev("Interrupt", "p1", reason="stop"))
+        for prompt in ("p1", None):
+            with self.subTest(prompt=prompt):
+                run(ev("PreToolUse", prompt))
+                self.assertEqual(run.record["state"], states.INTERRUPTED)
+        run(ev("PreToolUse", "p2"))
+        self.assertEqual((run.record["state"], run.record["turn"]), (states.WORKING, "p2"))
+        docs = (ROOT / "docs/plugin.md").read_text(encoding="utf-8")
+        self.assertIn("`PreToolUse` без `tool_use_id` у перерваному ході залишає стан", docs)
 
     def test_no_prompt_or_message_text_is_kept(self):
         run = Run()

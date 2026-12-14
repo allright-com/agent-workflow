@@ -157,6 +157,49 @@ class RereadTest(CompactionCase):
         self.append(self.use("Bash", "full-cat", {"command": command}), self.result("full-cat"))
         self.assertEqual(self.pre(), {})
 
+    def test_read_reminders_require_every_current_numbered_line(self):
+        self.brief.write_text("a\nb\nc\nd\n", encoding="utf-8")
+        full = {"startLine": 1, "numLines": 4, "totalLines": 4}
+        numbered = "     1→a\n     2→b\n     3→c\n     4→d"
+        reminder = "<system-reminder>\nSome tool guidance.\n</system-reminder>"
+        additions = (reminder, reminder.replace("<system-reminder>", '<system-reminder source="a>b">'),
+                     f"{reminder}\n\n{reminder}")
+        for addition, split, complete in product(additions, (False, True), (False, True)):
+            with self.subTest(addition=addition, split=split, complete=complete):
+                self.append(BOUNDARY)
+                marker = self.arm()
+                lines = numbered if complete else numbered.rsplit("\n", 1)[0]
+                content = ([{"type": "text", "text": lines}, {"type": "text", "text": addition}]
+                           if split else f"{lines}\n\n{addition}")
+                self.read("r", dict(full, numLines=4 if complete else 3), content=content)
+                if complete:
+                    self.assertEqual(self.pre(), {})
+                    self.assertFalse(marker.exists())
+                else:
+                    self.denied()
+                    self.assertTrue(marker.exists())
+
+    def test_read_rejects_ambiguous_suffix_and_truncation_flags(self):
+        self.brief.write_text("a\nb", encoding="utf-8")
+        full = {"startLine": 1, "numLines": 2, "totalLines": 2}
+        numbered = "1→a\n2→b"
+        reminder = "<system-reminder>Tool guidance.</system-reminder>"
+        for metadata, content in (
+            (full, f"1→a\n2→old\n{reminder}"),
+            (full, f"{numbered}\n<system-reminder>Unclosed"),
+            (full, f"{numbered}\n<system-reminder-extra/>"),
+            (full, f"{numbered}\n{reminder}\nunexpected trailing line"),
+            (full, f"{numbered}\n<system-reminder/>"),
+            (full, f"{numbered}\n<persisted-output>Preview</persisted-output>"),
+            (full, f"{numbered}\n<truncated-output>Preview</truncated-output>"),
+            (dict(full, truncatedByTokenCap=True), f"{numbered}\n{reminder}"),
+        ):
+            with self.subTest(metadata=metadata, content=content):
+                self.append(BOUNDARY)
+                self.arm()
+                self.read("r", metadata, content=content)
+                self.denied()
+
     def test_truncation_markers_at_the_start_of_visible_read_results(self):
         self.brief.write_text("a\nb\nc\nd\n", encoding="utf-8")
         full = {"startLine": 1, "numLines": 4, "totalLines": 4, "content": "a\nb\nc\nd\n"}
@@ -409,7 +452,7 @@ class RecoveryTest(CompactionCase):
         path = next((self.topic / "input" / "pastes").glob("*.md"))
         relative = path.relative_to(self.topic)
         self.assertIn(str(relative), saved)
-        self.assertEqual(path.read_text(encoding="utf-8"), message + "\n")
+        self.assertEqual(path.read_text(encoding="utf-8"), message)
         self.human_message(message)
         self.assertIn("«" + message[:500] + "»", self.compact())
 

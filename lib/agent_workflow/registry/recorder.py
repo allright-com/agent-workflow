@@ -108,7 +108,7 @@ def record_event(event: dict, ctx, environ=None, now: Optional[float] = None) ->
     environ = os.environ if environ is None else environ
     name = ctx.event_name or _text(event.get("hook_event_name"))
     session_id = ctx.session_id
-    if not name or name not in states.EVENTS or not session_id:
+    if (name not in states.EVENTS and name != "SubagentStop") or not session_id:
         return None
     now = time.time() if now is None else now
     pid = os.getppid()

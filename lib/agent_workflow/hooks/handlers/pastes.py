@@ -40,7 +40,7 @@ def handle(event: dict, ctx) -> Optional[dict]:
     target = find_saved(directory, digest)
     if target is None:
         target = directory / f"{time.strftime('%Y-%m-%d', time.gmtime())}-{digest}.md"
-        paths.atomic_write_text(target, prompt if prompt.endswith("\n") else prompt + "\n", mode=0o600)
+        paths.atomic_write_text(target, prompt, mode=0o600)
     relative = target.relative_to(ctx.topic_root)
     size = plural(len(prompt), "знак", "знаки", "знаків")
     return {"context": (f"Повідомлення людини ({size}) збережено дослівно: {relative}. "

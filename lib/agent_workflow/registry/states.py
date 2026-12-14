@@ -41,6 +41,8 @@ WINDOWED = ("SessionStart", "SessionEnd", "Notification")
 REPEAT_WINDOW_SEC = 5.0
 HEARTBEAT_SEC = 60.0
 SEEN_KEEP = 48
+TOOL_STARTS_KEEP = 256
+SUBAGENT_STOPS_KEEP = 256
 TURNS_KEEP = 16
 TEXT_KEEP = 80
 IDENTITY = ("session_id", "role", "task", "topic", "workdir", "cwd", "parent_session", "launch_session",
@@ -88,16 +90,22 @@ def new_record(facts: dict, now: float) -> dict:
         state=STARTING, detail=None, state_since=now, episode=0, wake=None,
         turn=None, turns=0, recent_turns=[], stop_turn=None, stop_at=None, background=[], failure=None, quota_reset_at=None,
         start_identity=None, past_starts=[], retired_processes=[],
-        last_event=None, last_event_at=now, activity_at=now, seen=[], seen_prompts={}, created_at=now, updated_at=now,
+        last_event=None, last_event_at=now, activity_at=now, seen=[], seen_prompts={}, seen_tool_starts=[],
+        stopped_subagents=[], created_at=now, updated_at=now,
     )
     return record
 
 
-def pending_work(event: dict) -> List[dict]:
+def pending_work(event: dict, stopped_subagents: Optional[List[str]] = None) -> List[dict]:
     """Background tasks and scheduled wakeups that will start another turn of this session."""
     found: List[dict] = []
-    for task in transcript.wakeup_tasks(event):
+    for task in transcript.wakeup_tasks(event, stopped_subagents=stopped_subagents):
         entry = {"type": _text(task.get("type")) or "task", "description": _text(task.get("description"))[:TEXT_KEEP]}
+        if entry["type"] == "subagent" or task.get("tool") in transcript.SUBAGENT_TOOLS:
+            entry["type"] = "subagent"
+            identity = transcript.task_id(task)
+            if identity:
+                entry["task_id"] = identity
         if watch.selection(task.get("command")) is not None:
             entry["waits_for_agents"] = True
         found.append(entry)
@@ -146,7 +154,19 @@ def _set_state(record: dict, state: str, detail: Optional[str], now: float) -> N
 
 
 def _older_turn(record: dict, prompt: str) -> bool:
-    return bool(prompt) and prompt in (record.get("recent_turns") or []) and prompt != record.get("turn")
+    return bool(prompt) and prompt != record.get("turn") and (
+        prompt in record["recent_turns"] or _digest("UserPromptSubmit", prompt) in record["seen_prompts"])
+
+
+def stopped_subagent_ids(record: dict) -> List[str]:
+    stopped = record.get("stopped_subagents")
+    return [item for item in stopped if isinstance(item, str)] if isinstance(stopped, list) else []
+
+
+def _remember_subagent_stop(record: dict, agent_id: str) -> None:
+    stopped = record.get("stopped_subagents") or []
+    if agent_id not in stopped:
+        record["stopped_subagents"] = (stopped + [agent_id])[-SUBAGENT_STOPS_KEEP:]
 
 
 def _same_process(record: dict, facts: dict) -> bool:
@@ -164,7 +184,9 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
     `stop_continued(record)` answers whether the hooks of the last Stop continued the turn (from the
     transcript); it is asked only when a tool event arrives after a Stop of the same turn.
     """
-    if event.get("agent_id"):
+    if event.get("agent_id") and name != "SubagentStop":
+        return None, None
+    if name == "SubagentStop" and record is None:
         return None, None
     created = record is None
     record = new_record(facts, now) if created else _copy(record)
@@ -188,7 +210,8 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
             record["episode"] = int(record.get("episode") or 0) + 1
             record["wake"] = record["episode"]
         _set_state(record, new_state, new_detail, now)
-        _remember(record, mark, now)
+        if name != "PreToolUse":
+            _remember(record, mark, now)
         record.update(last_event=name, last_event_at=now, activity_at=now, updated_at=now)
         note.update(effect=new_state, episode=record["episode"])
         if new_detail:
@@ -252,25 +275,50 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
         note["lifecycle"] = record["lifecycle"]
     elif other_process:
         return ignore("event of an earlier process")
+
+    if name == "SubagentStop":
+        agent_id = _text(event.get("agent_id")).strip()
+        if not agent_id or not _text(event.get("agent_type")).strip() or agent_id in record["stopped_subagents"]:
+            return None, None
+        tasks = record["background"]
+        remaining = [task for task in tasks if not (task.get("type") == "subagent" and task.get("task_id") == agent_id)]
+        if len(remaining) == len(tasks):
+            path = event.get("transcript_path") or record.get("transcript")
+            launches = transcript.background_launches(transcript.records(path))
+            if not any(call["task_id"] == agent_id and call["tool"] in transcript.SUBAGENT_TOOLS
+                       and not call["failed"] for call in launches):
+                return None, None
+        _remember_subagent_stop(record, agent_id)
+        if state == BACKGROUND and len(remaining) < len(tasks):
+            record["background"] = remaining
+            if remaining:
+                return changed(BACKGROUND, f"bg:{len(remaining)}")
+            return changed(TURN_ENDED, None, episode=True)
+        note.update(effect="noted")
+        return record, note
+
     if _older_turn(record, prompt):
         return ignore("older turn")
     if name == "UserPromptSubmit":
         if seen_prompt or (prompt and prompt in (record.get("recent_turns") or [])):
             return ignore("turn already started")
+        origin = event.get("origin")
+        if transcript.is_handback(origin):
+            path = event.get("transcript_path") or record.get("transcript")
+            launch = transcript.handback_launch(origin, transcript.background_launches(transcript.records(path)))
+            if launch is not None:
+                _remember_subagent_stop(record, launch["task_id"])
         _start_turn(record, prompt)
         return changed(WORKING, None)
 
     if name == "Interrupt" and event.get("reason") not in INTERRUPT_REASONS:
         return ignore("unknown interrupt reason")
-    if name == "Interrupt" and prompt and prompt != record.get("turn"):
-        if _digest("UserPromptSubmit", prompt) in record["seen_prompts"]:
-            return ignore("older turn")
     tool_start = name == "PreToolUse" and mark is not None
-    if tool_start and (mark in (record.get("seen_tool_starts") or {}) or _seen(record, name, mark, now)):
+    if tool_start and mark in record["seen_tool_starts"]:
         return ignore("repeat tool start")
     new_turn = bool(prompt) and prompt not in (record.get("recent_turns") or [])
-    # A fresh tool start shows the parent is working; late results can belong to the interrupted tool.
-    if state == INTERRUPTED and not new_turn and name != "PreToolUse":
+    # Only a new turn or an identifiable new tool start shows that the parent resumed work.
+    if state == INTERRUPTED and not new_turn and not tool_start:
         return ignore("turn interrupted")
     if new_turn:
         # The prompt event of this turn was missed; the turn is running all the same.
@@ -287,8 +335,7 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
             return ignore("tool event after a failed turn")
         if tool_start:
             # The short event window can evict starts before the turn is interrupted.
-            record["seen_tool_starts"] = dict(record.get("seen_tool_starts") or {})
-            record["seen_tool_starts"][mark] = True
+            record["seen_tool_starts"] = (record["seen_tool_starts"] + [mark])[-TOOL_STARTS_KEEP:]
         if state == WORKING:
             if detail == "quota_resume":
                 return changed(WORKING, None)
@@ -318,7 +365,7 @@ def apply(record: Optional[dict], name: str, event: dict, facts: dict, now: floa
             return ignore("first stop of a turn that has already stopped")
         record["stop_turn"] = record.get("turn")
         record["stop_at"] = now
-        background = pending_work(event) if name == "Stop" else []
+        background = pending_work(event, record["stopped_subagents"]) if name == "Stop" else []
         record["background"] = background
         if background:
             return changed(BACKGROUND, f"bg:{len(background)}")
@@ -391,6 +438,13 @@ def _copy(record: dict) -> dict:
     copied = dict(record)
     for key in ("recent_turns", "seen", "background"):
         copied[key] = list(record.get(key) or [])
+    starts = record.get("seen_tool_starts")
+    # Older records stored the same marks as object keys, without their order of arrival.
+    if isinstance(starts, (dict, list)):
+        copied["seen_tool_starts"] = list(starts)[-TOOL_STARTS_KEEP:]
+    else:
+        copied["seen_tool_starts"] = [entry[0] for entry in copied["seen"]][-TOOL_STARTS_KEEP:]
+    copied["stopped_subagents"] = stopped_subagent_ids(record)
     if "seen_prompts" in record:
         copied["seen_prompts"] = dict(record.get("seen_prompts") or {})
     else:

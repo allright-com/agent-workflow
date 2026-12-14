@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from unittest import mock
 
 from tests.plugin.helpers import ROOT, IsolatedTestCase, fake_handler
-from tests.plugin.test_transcript import final, launch, notification, result, taskstop, user_prompt
+from tests.plugin.test_transcript import async_agent, final, handback, launch, notification, result, taskstop, user_prompt
 
 from agent_workflow.hooks import coordinator
 from agent_workflow.hooks.handlers import answer_first, compaction, pastes, promise, role_context, subagents, write_scope
@@ -174,6 +174,23 @@ class AnswerFirstTest(IsolatedTestCase):
                    launch("toolu_1", "sleep 1", "aw-followup:result"), result("toolu_1", "b1", "peer")]
         self.write(entries)
         self.assertIn("Службове", self.prompt(note_text("b1", "toolu_1"), "p2")["context"])
+
+    def test_handback_recovers_the_launch_turn_from_the_transcript(self):
+        prior = user_prompt("Check the totals.", "human", origin="human")
+        back = handback("a1", "different-client-id")
+        self.write([prior, *async_agent("call", "a1", "human"), back])
+        answer = self.prompt(back["message"]["content"], back["promptId"])["context"]
+        self.assertIn("повний результат", answer)
+        self.assertIn("Check the totals", answer)
+
+    def test_unverified_handback_asks_to_check_the_launch(self):
+        back = handback("a1", "unrecognized-id")
+        message = back["message"]["content"]
+        self.write([])
+        answer = self.prompt(message, back["promptId"])["context"]
+        self.assertIn("Не вдалося звірити запуск підагента", answer)
+        self.assertNotIn("повідомлення з іншої сесії", answer)
+        self.assertNotIn("Віддай людині повний результат", answer)
 
     def test_launch_outside_transcript_trusts_only_the_marker(self):
         self.write([])
@@ -344,6 +361,35 @@ class ManagerReplyTest(IsolatedTestCase):
         self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=1))
         self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
 
+    def test_unreadable_registry_entries_are_reported_without_private_details(self):
+        self.write(self.user("Review the report.", "previous", 3600))
+        local = states.new_record({"session_id": "local", "topic": str(self.topic)}, self.NOW - 10)
+        store.write(dict(local, state=states.NEEDS_HUMAN, detail="dialog:permission_prompt"))
+        hidden = store.record_path("private-session")
+        raw = json.dumps(store.to_disk(dict(local, session_id="private-session", topic=str(self.tmp / "other"))))
+        for index, content in enumerate((
+            raw[:-7].encode(), b"\xff", b"[]", b'{"format": 99}', b'{"format": 1}', b"[" * 2000,
+            b"null", None,
+        )):
+            with self.subTest(index=index):
+                if content is None:
+                    hidden.unlink()
+                    hidden.mkdir()
+                else:
+                    hidden.write_bytes(content)
+                context = self.prompt("What changed?", f"current-{index}")
+                self.assertIn("непрочитані записи сесій", context)
+                self.assertIn("local — чекає людину", context)
+                self.assertNotIn('"нічого"', context)
+                self.assertNotIn("private-session", context)
+                self.assertNotIn(str(self.tmp / "other"), context)
+                self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
+        hidden.rmdir()
+        hidden.write_text(raw, encoding="utf-8")
+        recovered = self.prompt("Now?", "after-repair")
+        self.assertIn("local — чекає людину", recovered)
+        self.assertNotIn("непрочитані", recovered)
+
     def test_away_summary_uses_the_newer_file_or_transition_time(self):
         self.write(self.user("Review the report.", "previous", 3600))
         for transition_age, file_age in ((5, 7200), (7200, 1), (7200, 7200)):
@@ -458,7 +504,7 @@ class ManagerReplyTest(IsolatedTestCase):
         human = " \nKeep the original whitespace.\n" + "x" * 200
         self.assertIn("Повідомлення людини", self.prompt(human, "human"))
         saved, = paste_dir.glob("*.md")
-        self.assertEqual(saved.read_text(encoding="utf-8"), human + "\n")
+        self.assertEqual(saved.read_text(encoding="utf-8"), human)
         self.assertEqual(saved.stat().st_mode & 0o777, 0o600)
         for index, (prefix, source) in enumerate(NON_HUMAN_MESSAGES):
             with self.subTest(prefix=prefix):
@@ -539,6 +585,30 @@ class ManagerReplyTest(IsolatedTestCase):
                 context = self.hook("SessionStart", source="compact")["additionalContext"]
                 self.assertNotIn("Service payload.", context)
                 self.assertIn("Keep the human decision.", context)
+
+    def test_bom_and_interleaved_whitespace_do_not_change_service_attribution(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        os.environ["CLAUDE_PLUGIN_OPTION_PASTE_MIN_CHARS"] = "200"
+        os.environ["CLAUDE_PLUGIN_OPTION_COMPACT_HUMAN_MESSAGES"] = "1"
+        human = "\ufeff \n\ufeff <teammate-message-example> " + "x" * 600 + "\n"
+        self.assertIn("Повідомлення людини", self.prompt(human, "human"))
+        paste_dir = self.topic / "input" / "pastes"
+        (saved,) = paste_dir.glob("*.md")
+        self.assertEqual(saved.read_bytes(), human.encode("utf-8"))
+        for index, (prefix, _) in enumerate(NON_HUMAN_MESSAGES + (("<teammate-message from='x'>", "session"),)):
+            with self.subTest(prefix=prefix):
+                prompt = "\ufeff \t\n\ufeff " + prefix + " Service payload. " + "x" * 200
+                prompt_id = f"service-{index}"
+                context = self.prompt(prompt, prompt_id)
+                self.assertNotIn("Повідомлення людини", context)
+                self.assertNotIn("Ліміт часу на відповідь", context)
+                self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
+                self.assertEqual(list(paste_dir.glob("*.md")), [saved])
+                self.write(self.user(human, "human", 60, origin="human"),
+                           self.user(prompt, prompt_id, 30, origin="human"))
+                restored = self.hook("SessionStart", source="compact")["additionalContext"]
+                self.assertNotIn("Service payload.", restored)
+                self.assertIn(saved.name, restored)
 
     def test_invalid_minute_options_keep_the_default_pause_and_deadline(self):
         os.environ["CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN"] = "1.9"
@@ -757,6 +827,14 @@ class PastesTest(IsolatedTestCase):
     def test_off_by_default(self):
         self.assertIsNone(self.submit("я" * 5000))
         self.assertFalse((self.topic / "input").exists())
+
+    def test_saves_a_human_paste_byte_for_byte_without_a_final_newline(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        os.environ["CLAUDE_PLUGIN_OPTION_PASTE_MIN_CHARS"] = "200"
+        prompt = "\ufeff \t\r\nPlease explain <teammate-message> " + "word " * 50
+        self.assertIsNotNone(self.submit(prompt))
+        (saved,) = (self.topic / "input" / "pastes").glob("*.md")
+        self.assertEqual(saved.read_bytes(), prompt.encode("utf-8"))
 
     def test_saved_once_with_owner_only_access(self):
         os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"

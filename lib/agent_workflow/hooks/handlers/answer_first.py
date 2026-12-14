@@ -1,8 +1,8 @@
 """Who started the turn decides how full the answer is.
 
-A turn started by the human gets the answer first. A completion notification of a background task that
-was launched in the human's turn, or in a turn that continued it, and that is `agent-workflow wait` or
-has `aw-followup:result` in its description, continues the human's request: the full result goes there.
+A turn started by the human gets the answer first. A subagent hand-back or a completion notification
+from `agent-workflow wait` or an `aw-followup:result` task can continue the human's request when it
+was launched in the human's turn or in a turn that continued it.
 The manager summarizes changes after a long human pause and gives a short reply to service turns.
 The time limit stops the manager's own tools in human turns.
 """
@@ -28,21 +28,7 @@ KIND = "advisory"
 MARKER = "aw-followup:result"
 SLEEP_COMMAND = re.compile(r"^\s*sleep\s+\d+(?:\.\d+)?\s*$")
 SUMMARY_DESCRIPTION = re.compile(r'Background command "(.*)" (?:completed|failed|was stopped)', re.S)
-SESSION_MESSAGE_PREFIXES = ("Another Claude session sent a message", "[Cross-session idle notice]")
-XML_OPENING = re.compile(r"""<([a-z][a-z0-9-]*)(?:[ \t\r\n]+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
-SERVICE_TAGS = {
-    "agent-message": "session",
-    "cross-session-message": "session",
-    "teammate-message": "session",
-    "task-notification": "notification",
-    "system-reminder": "other",
-    "command-name": "other",
-    "command-message": "other",
-    "command-args": "other",
-    "local-command-caveat": "other",
-    "local-command-stdout": "other",
-    "local-command-stderr": "other",
-}
+HANDBACK_MARKER = "[Subagent hand-back]"
 CURRENT_PROMPT_WINDOW_SECONDS = 120
 KEEP_TURNS = 200
 SUMMARY_ITEMS = 3
@@ -83,26 +69,23 @@ def save(ctx, state: dict) -> None:
 
 def prompt_source(text: Optional[str], record: Optional[dict] = None) -> Optional[str]:
     """Classify prompt text and any available provenance metadata."""
-    if not isinstance(text, str) or not (head := text.lstrip()):
+    if not isinstance(text, str) or not (head := transcript.source_head(text)):
         return None
-    if head.startswith(SESSION_MESSAGE_PREFIXES):
-        return "session"
-    tag = XML_OPENING.match(head)
-    source = SERVICE_TAGS.get(tag[1]) if tag else None
+    source = transcript.service_source(head)
     if source is not None:
         return source
-    if head.startswith("[Request interrupted"):
-        return "other"
     if record is None:
         return "human"
     payload = record.get("attachment") if record.get("type") == "attachment" else record
     if not isinstance(payload, dict) or payload.get("isMeta") or record.get("promptSource") == "system":
         return "other"
+    if "origin" not in payload:
+        return "human"
     origin = payload.get("origin")
     kind = origin.get("kind") if isinstance(origin, dict) else None
     if kind == "task-notification":
         return "notification"
-    return "human" if kind in (None, "human") else "other"
+    return "human" if kind == "human" else "other"
 
 
 def on_prompt(event: dict, ctx) -> Optional[dict]:
@@ -115,11 +98,15 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
     state = load(ctx)
     if prompt_id and prompt_id in state["turns"]:
         return None
+    path = event.get("transcript_path") or ""
+    origin = event.get("origin")
     context = None
-    if source == "human":
+    if transcript.is_handback(origin) or (source == "session" and is_handback_message(prompt)):
+        kind, context = classify_handback(event, path, prompt_id, state)
+    elif source == "human":
         kind = "human"
     elif source == "notification":
-        kind, label = classify_notification(prompt, event.get("transcript_path") or "", state)
+        kind, label = classify_notification(prompt, path, state, event)
         if kind == "result":
             context = continuation_text(label)
         elif ctx.role == "manager":
@@ -182,9 +169,15 @@ def away_facts(ctx, previous: float, now: float) -> str:
 
     active_states = (*states.BUSY, states.NEEDS_HUMAN, states.INTERRUPTED)
     agents = []
+    unreadable = False
+
+    def mark_unreadable():
+        nonlocal unreadable
+        unreadable = True
+
     try:
         sessions = [
-            session for session in view.collect(now=now, topic=ctx.topic_root)
+            session for session in view.collect(now=now, topic=ctx.topic_root, on_unreadable=mark_unreadable)
             if session.session_id != ctx.session_id
             and (session.state in active_states or session.updated_at > previous)
         ]
@@ -195,6 +188,9 @@ def away_facts(ctx, previous: float, now: float) -> str:
             agents.append(f"{identity} — {session.label}")
     except (OSError, ValueError, TypeError, AttributeError, OverflowError):
         facts.append("Не вдалося звірити реєстр сесій.")
+    else:
+        if unreadable:
+            facts.append("У реєстрі є непрочитані записи сесій. Підсумок може бути неповним.")
     if agents:
         facts.append(f"Сесії в реєстрі — {summary_items(agents)}.")
     return " ".join(facts) or 'У записах і реєстрі змін не видно. Якщо дій не потрібно, досить слова "нічого".'
@@ -294,18 +290,43 @@ def previous_human_time(path: str, prompt: str, prompt_id: Optional[str], now: f
     return None
 
 
-def classify_notification(prompt: str, transcript_path: str, state: dict):
+def is_handback_message(prompt: str) -> bool:
+    head = transcript.source_head(prompt)
+    opening = transcript.XML_OPENING.match(head)
+    return bool(opening and opening[1] == "agent-message"
+                and head[opening.end():].lstrip().startswith(HANDBACK_MARKER))
+
+
+def classify_handback(event: dict, path: str, prompt_id: Optional[str], state: dict) -> tuple[str, str]:
+    entries = transcript.records(path)
+    origin = event.get("origin")
+    if "origin" not in event and prompt_id:
+        # The hook input can omit origin; the transcript has the client's metadata under the same prompt id.
+        for record in reversed(entries):
+            if record.get("promptId") == prompt_id and (origin := transcript.handback_origin(record)) is not None:
+                break
+    launch = None
+    if transcript.is_handback(origin):
+        launch = transcript.handback_launch(origin, transcript.background_launches(entries))
+    if launch is not None:
+        source = launch_turn(launch, entries, state)
+        label = label_of(launch["description"], launch["task_id"])
+        if source in ("human", "result"):
+            return "result", continuation_text(label)
+        if source is not None:
+            return "service", service_text(label)
+    return "service", ("Не вдалося звірити запуск підагента для цього результату. "
+                       "Знайди виклик у журналі поточної сесії або уточни в людини, яке прохання він продовжує.")
+
+
+def classify_notification(prompt: str, transcript_path: str, state: dict, payload: Optional[dict] = None):
     """("result" or "service", label of the task) for a completion notification."""
+    blocks = transcript.completion_notifications(prompt, payload or {})
+    if not blocks:
+        return "service", ""
     entries = transcript.records(transcript_path)
-
-    def normalize(tag):
-        if tag[1] == "task-notification" and not tag[0].endswith("/>"):
-            return "<task-notification>"
-        return tag[0]
-
-    text = XML_OPENING.sub(normalize, prompt)
-    classified = [_classify_fields(fields, entries, state) for fields in transcript.notification_blocks(text)]
-    return next((item for item in classified if item[0] == "result"), classified[0] if classified else ("service", ""))
+    classified = [_classify_fields(fields, entries, state) for fields in blocks]
+    return next((item for item in classified if item[0] == "result"), classified[0])
 
 
 def _classify_fields(fields: dict, entries: list, state: dict):
@@ -319,6 +340,10 @@ def _classify_fields(fields: dict, entries: list, state: dict):
     label = label_of(launch.get("description") or "", launch.get("command") or "")
     if not marked:
         return "service", label
+    return ("result" if launch_turn(launch, entries, state) in ("human", "result") else "service"), label
+
+
+def launch_turn(launch: dict, entries: list, state: dict) -> Optional[str]:
     prompt_id = launch.get("prompt_id") or ""
     launched_in = state["turns"].get(prompt_id, {}).get("kind")
     if launched_in is None:
@@ -326,7 +351,7 @@ def _classify_fields(fields: dict, entries: list, state: dict):
         if start is not None:
             record = entries[start["record_index"]]
             launched_in = prompt_source(transcript.prompt_text(record), record)
-    return ("result" if launched_in in ("human", "result") else "service"), label
+    return launched_in
 
 
 def label_of(description: str, fallback: str) -> str:

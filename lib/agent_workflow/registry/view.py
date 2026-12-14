@@ -281,7 +281,7 @@ def _attach_delivery(session: Session) -> None:
 def collect(now: Optional[float] = None, stale_min: float = STALE_MIN,
             statuses: Optional[Callable[[Iterable], Dict]] = None,
             continued: Optional[Callable[[dict], Optional[bool]]] = None,
-            topic: Optional[Path] = None) -> List[Session]:
+            topic: Optional[Path] = None, *, on_unreadable: Optional[Callable[[], None]] = None) -> List[Session]:
     """Registry records plus unreported launches, optionally for one topic."""
     now = time.time() if now is None else now
     statuses = statuses or process.statuses
@@ -297,7 +297,7 @@ def collect(now: Optional[float] = None, stale_min: float = STALE_MIN,
             recorded_topic = launches.get(sid, {}).get("topic")
         return topic is None or same_path(recorded_topic, topic)
 
-    records = store.load_all(include=include)
+    records = store.load_all(include=include, on_unreadable=on_unreadable)
     sessions = [Session(record, launches.get(record["session_id"])) for record in records]
     sessions += [Session(None, launch) for sid, launch in launches.items()
                  if sid not in known and (topic is None or same_path(launch.get("topic"), topic))]

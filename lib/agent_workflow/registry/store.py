@@ -125,15 +125,25 @@ def load(session_id: str) -> Optional[dict]:
     return from_disk(_read(record_path(session_id)))
 
 
-_CACHE: Dict[str, Tuple[int, int, dict, Optional[dict]]] = {}
+def stopped_subagents(session_id: str) -> List[str]:
+    record = _read(record_path(session_id))
+    return states.stopped_subagent_ids(record or {})
 
 
-def load_all(directory: Optional[Path] = None, *, include: Optional[Callable[[dict], bool]] = None) -> List[dict]:
+_CACHE: Dict[str, Tuple[Tuple[int, ...], dict, Optional[dict]]] = {}
+
+
+def load_all(directory: Optional[Path] = None, *, include: Optional[Callable[[dict], bool]] = None,
+             on_unreadable: Optional[Callable[[], None]] = None) -> List[dict]:
     """Read records selected by their raw fields, caching unchanged files for `wait`."""
     directory = directory or sessions_dir()
     try:
         names = sorted(name for name in os.listdir(directory) if name.endswith(".json"))
+    except FileNotFoundError:
+        return []
     except OSError:
+        if on_unreadable is not None:
+            on_unreadable()
         return []
     found = []
     for name in names:
@@ -141,23 +151,33 @@ def load_all(directory: Optional[Path] = None, *, include: Optional[Callable[[di
         try:
             info = path.stat()
         except OSError:
+            if on_unreadable is not None:
+                on_unreadable()
             continue
         key = str(path)
-        stamp = (info.st_mtime_ns, info.st_size)
+        stamp = (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_ctime_ns, info.st_size)
         cached = _CACHE.get(key)
-        if cached and cached[:2] == stamp:
-            raw, record = cached[2:]
+        if cached and cached[0] == stamp:
+            raw, record = cached[1:]
         else:
             raw = _read(path)
             if raw is None:
+                if on_unreadable is not None:
+                    on_unreadable()
                 continue
             record = None
-            _CACHE[key] = (*stamp, raw, record)
+            _CACHE[key] = (stamp, raw, record)
         if include is not None and not include(raw):
             continue
         if record is None:
-            record = from_disk(raw)
-            _CACHE[key] = (*stamp, raw, record)
+            try:
+                record = from_disk(raw)
+            except (ValueError, TypeError, OverflowError, OSError):
+                if on_unreadable is None:
+                    raise
+                on_unreadable()
+                continue
+            _CACHE[key] = (stamp, raw, record)
         found.append(dict(record))
     return found
 

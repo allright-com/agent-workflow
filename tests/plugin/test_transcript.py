@@ -28,6 +28,23 @@ def result(tool_use_id, task_id, prompt_id, error=False):
                 {"type": "tool_result", "tool_use_id": tool_use_id, "content": "running", "is_error": error}]}}
 
 
+def async_agent(tool_use_id, agent_id, prompt_id):
+    call = {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": tool_use_id, "name": "Agent", "input": {"description": "Check the totals"}}]}}
+    response = result(tool_use_id, agent_id, prompt_id)
+    response["toolUseResult"] = {"isAsync": True, "status": "async_launched", "agentId": agent_id}
+    return [call, response]
+
+
+def handback(agent_id, tool_use_id, prompt_id="handback"):
+    text = f'<agent-message from="{agent_id}">[Subagent hand-back]\nFull result.\n</agent-message>'
+    record = user_prompt(text, prompt_id, turn_origin="peer")
+    record["isMeta"] = True
+    record["origin"] = {"kind": "peer", "handback": True, "handbackToolUseId": tool_use_id,
+                        "from": agent_id, "senderTaskId": agent_id}
+    return record
+
+
 def notification(task_id, tool_use_id, prompt_id):
     text = (f"<task-notification>\n<task-id>{task_id}</task-id>\n<tool-use-id>{tool_use_id}</tool-use-id>\n"
             "<status>completed</status>\n<summary>Background command \"x\" completed (exit code 0)</summary>\n"
@@ -104,6 +121,46 @@ class TranscriptTest(IsolatedTestCase):
                 empty = body.replace("<task-notification>", tag)
                 self.assertEqual(transcript.notification_blocks(empty), [])
 
+    def test_only_service_completion_closes_a_task(self):
+        entries = [launch("call", "sleep 1", "service"), result("call", "one", HUMAN_PROMPT)]
+        body = notification("one", "call", NOTE_PROMPT)["message"]["content"]
+        for opening in ("<task-notification>", "<task-notification source='queue > client'>"):
+            tagged = body.replace("<task-notification>", opening)
+            for kind in (None, "human", "task-notification", "unrecognized"):
+                for form in (f"Can you explain this log?\n{tagged}", f"\ufeff \t{tagged}"):
+                    with self.subTest(opening=opening, kind=kind, form=form):
+                        expected_closed = kind == "task-notification" or (kind is None and form.startswith("\ufeff"))
+                        record = user_prompt(form, NOTE_PROMPT, origin=kind)
+                        path = self.write(entries + [record])
+                        self.assertEqual(bool(transcript.pending_background_tasks(path)), not expected_closed)
+                        self.assertEqual(bool(transcript.wakeup_tasks({"transcript_path": path})), not expected_closed)
+
+    def test_only_terminal_status_accounts_for_service_completion(self):
+        entries = [launch("call", "sleep 1", "service"), result("call", "one", HUMAN_PROMPT)]
+        body = notification("one", "call", NOTE_PROMPT)["message"]["content"]
+        for status in ("completed", "failed", "stopped", "running", "unknown", ""):
+            for kind in (None, "task-notification"):
+                with self.subTest(status=status, kind=kind):
+                    text = body.replace("<status>completed</status>", f"<status>{status}</status>" if status else "")
+                    path = self.write(entries + [user_prompt(text, NOTE_PROMPT, origin=kind)])
+                    self.assertEqual(bool(transcript.pending_background_tasks(path)),
+                                     status not in ("completed", "failed", "stopped"))
+
+    def test_ambiguous_service_blocks_and_queued_user_quotes_do_not_end_work(self):
+        entries = [launch("call", "sleep 1", "service"), result("call", "one", HUMAN_PROMPT)]
+        body = notification("one", "call", NOTE_PROMPT)["message"]["content"]
+        for text in (body + "\nWhat does this mean?",
+                     body.replace("<task-notification>", "<task-notification unverified>"),
+                     body.replace("<status>completed</status>", "<unknown><status>completed</status></unknown>"),
+                     body.replace("<status>completed</status>", "<status>completed</status><status>running</status>"),
+                     body.replace("<status>completed</status>", "<result><status>completed</status></result>")):
+            with self.subTest(text=text):
+                record = user_prompt(text, NOTE_PROMPT)
+                self.assertTrue(transcript.pending_background_tasks(self.write(entries + [record])))
+        queued = {"type": "attachment", "origin": {"kind": "human"},
+                  "attachment": {"type": "queued_command", "prompt": body, "commandMode": "prompt"}}
+        self.assertTrue(transcript.pending_background_tasks(self.write(entries + [queued])))
+
     def test_wakeup_tasks_keep_distinct_and_missing_ids_with_identical_text(self):
         entries = [launch("first", "sleep 1", "same"), result("first", "one", "human"),
                    launch("second", "sleep 1", "same"), result("second", "ONE", "human")]
@@ -148,6 +205,30 @@ class TranscriptTest(IsolatedTestCase):
         self.assertEqual([task["task_id"] for task in transcript.pending_background_tasks(self.write(entries))], ["a1"])
         entries.append(notification("a1", "toolu_a", NOTE_PROMPT))
         self.assertEqual(transcript.pending_background_tasks(self.write(entries)), [])
+
+    def test_handback_closes_only_its_async_subagent(self):
+        entries = async_agent("agent-call", "a1", HUMAN_PROMPT) + async_agent("other-call", "a2", HUMAN_PROMPT)
+        live = [{"id": agent_id, "type": "subagent"} for agent_id in ("a1", "a2")]
+        by_call = handback("a1", "agent-call")
+        by_call["origin"].pop("from")
+        by_call["origin"].pop("senderTaskId")
+        by_sender = handback("a1", "different-client-id")
+        for end in (by_call, by_sender):
+            with self.subTest(origin=end["origin"]):
+                path = self.write(entries + [end])
+                self.assertEqual([task["task_id"] for task in transcript.pending_background_tasks(path)], ["a2"])
+                event = {"transcript_path": path, "background_tasks": live}
+                self.assertEqual([task["id"] for task in transcript.wakeup_tasks(event)], ["a2"])
+
+    def test_handback_with_unverified_origin_or_conflicting_ids_keeps_the_tasks(self):
+        entries = async_agent("agent-call", "a1", HUMAN_PROMPT) + async_agent("other-call", "a2", HUMAN_PROMPT)
+        for origin in ({}, {"kind": "human", "handback": True, "handbackToolUseId": "agent-call"},
+                       {"kind": "peer", "handback": "true", "handbackToolUseId": "agent-call"},
+                       handback("a1", "other-call")["origin"], handback("unknown", "missing")["origin"]):
+            with self.subTest(origin=origin):
+                end = dict(handback("a1", "agent-call"), origin=origin)
+                path = self.write(entries + [end])
+                self.assertEqual([task["task_id"] for task in transcript.pending_background_tasks(path)], ["a1", "a2"])
 
     def test_failed_or_foreground_calls_are_not_pending(self):
         entries = [user_prompt("зроби", HUMAN_PROMPT), launch("toolu_1", "false", "x"),

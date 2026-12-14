@@ -5,13 +5,14 @@ from contextlib import redirect_stdout
 from datetime import datetime, timezone
 from unittest import mock
 
+from tests.plugin.test_transcript import async_agent, handback, launch, notification, result, user_prompt
 from tests.registry.helpers import ROOT, MANAGER, RegistryTestCase, ev, tool
 from tests.registry.test_registry import alive, role_env
 
 from agent_workflow import cli
 from agent_workflow.commands import doctor, wait
 from agent_workflow.hooks import coordinator
-from agent_workflow.registry import process, store, view
+from agent_workflow.registry import process, recorder, store, view
 
 FIXTURE = ROOT / "tests/plugin/fixtures/hooks-claude-346.jsonl"
 SESSION = "executor-session"
@@ -179,9 +180,76 @@ class ClaudeHookRegistryTest(RegistryTestCase):
     def test_service_subagent_stop_leaves_the_parent_turn_untouched(self):
         before = store.load(SESSION)
         self.dispatch("service-subagent")
+        self.record_subagent_stop(self.events["service-subagent"])
         self.assertEqual(store.load(SESSION), before)
         docs = (ROOT / "docs/agents.md").read_text(encoding="utf-8")
         self.assertIn("порожнім `agent_type`", docs)
+
+    def record_subagent_stop(self, event):
+        event = dict(event, session_id=SESSION, cwd=str(self.topic))
+        with mock.patch.dict(os.environ, self.env):
+            ctx = coordinator.Context(event, event_name="SubagentStop")
+            recorder.record_event(event, ctx, now=self.now)
+
+    def test_subagent_stop_and_handback_close_the_same_task_in_both_orders(self):
+        path = self.tmp / "parent-session.jsonl"
+        for stop_first in (True, False):
+            with self.subTest(stop_first=stop_first):
+                prompt = f"parent-{stop_first}"
+                agent = f"agent-{stop_first}"
+                back = handback(agent, "different-client-id", f"handback-{stop_first}")
+                records = [user_prompt("Review the totals.", prompt, origin="human"),
+                           *async_agent(f"launch-{stop_first}", agent, prompt)]
+                path.write_text("\n".join(json.dumps(entry) for entry in records) + "\n", encoding="utf-8")
+                fields = {"transcript_path": str(path)}
+                live = {"id": agent, "type": "subagent", "status": "running", "description": "Check the totals"}
+                self.dispatch(ev("UserPromptSubmit", prompt, prompt="Review the totals.", **fields))
+                self.dispatch(ev("Stop", prompt, background_tasks=[live], last_assistant_message="Checking.", **fields))
+                self.assertEqual(self.agent()["stored_state"], "background")
+                stopped = ev("SubagentStop", f"child-{stop_first}", agent_id=agent, agent_type="reviewer", **fields)
+                self.record_subagent_stop(dict(stopped, agent_id="other-agent"))
+                self.record_subagent_stop(dict(stopped, agent_type=""))
+                self.assertEqual(len(self.agent()["background"]), 1)
+                if stop_first:
+                    self.record_subagent_stop(stopped)
+                    self.assertEqual(self.agent()["background"], [])
+                with path.open("a", encoding="utf-8") as stream:
+                    stream.write(json.dumps(back) + "\n")
+                output = self.dispatch(ev("UserPromptSubmit", back["promptId"], prompt=back["message"]["content"],
+                                          **fields))
+                self.assertIn("повний результат", output)
+                if not stop_first:
+                    self.record_subagent_stop(stopped)
+                    running = store.load(SESSION)
+                    self.assertEqual((running["state"], running["turn"]), ("working", back["promptId"]))
+                self.dispatch(ev("Stop", back["promptId"], background_tasks=[],
+                                 last_assistant_message="Full result.", **fields))
+                settled = store.load(SESSION)
+                self.assertEqual((settled["state"], settled["background"]), ("turn_ended", []))
+                self.record_subagent_stop(stopped)
+                self.assertEqual(store.load(SESSION), settled)
+
+    def test_subagent_stop_without_handback_preserves_other_background_work(self):
+        path = self.tmp / "parent.jsonl"
+        entries = [user_prompt("Review the totals.", PROMPT, origin="human"),
+                   *async_agent("agent-call", "agent", PROMPT),
+                   launch("shell-call", "sleep 1", "Check later"), result("shell-call", "shell", PROMPT)]
+        path.write_text("\n".join(json.dumps(entry) for entry in entries) + "\n", encoding="utf-8")
+        agent = {"id": "agent", "type": "subagent", "status": "running"}
+        fields = {"transcript_path": str(path), "background_tasks": [agent]}
+        self.dispatch(ev("Stop", PROMPT, last_assistant_message="The tasks are running.", **fields))
+        self.assertEqual(len(self.agent()["background"]), 2)
+        self.record_subagent_stop(ev("SubagentStop", "child", agent_id="agent", agent_type="reviewer",
+                                     transcript_path=str(path)))
+        self.assertEqual([task["description"] for task in self.agent()["background"]], ["Check later"])
+        followup = notification("shell", "shell-call", "followup")
+        with path.open("a", encoding="utf-8") as stream:
+            stream.write(json.dumps(followup) + "\n")
+        self.dispatch(ev("UserPromptSubmit", "followup", prompt=followup["message"]["content"], **fields))
+        output = self.dispatch(ev("Stop", "followup", last_assistant_message="Перевірю результат.", **fields))
+        self.assertIn("Хід закінчується обіцянкою дії", output)
+        saved = store.load(SESSION)
+        self.assertEqual((saved["state"], saved["background"]), ("turn_ended", []))
 
     def test_subagent_interrupt_with_the_parent_session_id_does_not_wake_wait(self):
         for shares_prompt in (True, False):

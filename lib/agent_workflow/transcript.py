@@ -9,11 +9,32 @@ from datetime import datetime
 from typing import Dict, Iterator, List, Optional, Tuple
 
 TAIL_LIMIT = 64 << 20
+LEADING_SPACE = re.compile(r"[\s\ufeff]*")
+XML_OPENING = re.compile(r"""<([a-z][a-z0-9-]*)(?:[ \t\r\n]+(?:[^<>"']|"[^"]*"|'[^']*')*)?/?>""")
+SESSION_MESSAGE_PREFIXES = ("Another Claude session sent a message", "[Cross-session idle notice]")
+SERVICE_TAGS = {
+    "agent-message": "session",
+    "cross-session-message": "session",
+    "teammate-message": "session",
+    "task-notification": "notification",
+    "system-reminder": "other",
+    "command-name": "other",
+    "command-message": "other",
+    "command-args": "other",
+    "local-command-caveat": "other",
+    "local-command-stdout": "other",
+    "local-command-stderr": "other",
+}
 NOTIFICATION = re.compile(
-    r"""<task-notification(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?(?<!/)>(.*?)</task-notification>""",
+    r"""<task-notification(?:\s+[A-Za-z_][\w:.-]*\s*=\s*(?:"[^"]*"|'[^']*'))*\s*"""
+    r">(.*?)</task-notification>",
     re.S,
 )
-OTHER_SOURCES = ("<task-notification", "<cross-session-message", "<agent-message", "<local-command-")
+NOTIFICATION_FIELD = re.compile(
+    r"<(task-id|tool-use-id|status|summary|output-file|note|result|usage)>(.*?)</\1>", re.S,
+)
+TERMINAL_STATUS = {"completed", "failed", "stopped"}
+SUBAGENT_TOOLS = ("Agent", "Task")
 
 
 def records(path: str, limit: int = TAIL_LIMIT) -> List[dict]:
@@ -50,7 +71,8 @@ def timestamp(record: dict) -> Optional[float]:
 
 
 def _blocks(record: dict) -> list:
-    content = (record.get("message") or {}).get("content")
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
     return [block for block in content if isinstance(block, dict)] if isinstance(content, list) else []
 
 
@@ -69,7 +91,12 @@ def prompt_text(record: dict) -> Optional[str]:
         return None
     if record.get("type") != "user":
         return None
-    content = (record.get("message") or {}).get("content")
+    return _user_text(record)
+
+
+def _user_text(record: dict) -> Optional[str]:
+    message = record.get("message")
+    content = message.get("content") if isinstance(message, dict) else None
     if isinstance(content, str):
         return content
     blocks = _blocks(record)
@@ -119,16 +146,29 @@ def prompt_entries(entries: List[dict]) -> Iterator[Tuple[int, dict]]:
     yield from ((index, record) for index, record in prompts if index not in superseded)
 
 
-def prompt_source(text: Optional[str]) -> Optional[str]:
-    """`human`, `notification`, `other` or None for text that is not a prompt."""
-    if not isinstance(text, str) or not text.strip():
-        return None
-    head = text.lstrip()
-    if head.startswith("<task-notification"):
-        return "notification"
-    if head.startswith(("<system-reminder>", "<command-name>", "<command-message>", "[Request interrupted")):
+def source_head(text: str) -> str:
+    """Remove leading whitespace and BOMs for source recognition."""
+    return text[LEADING_SPACE.match(text).end():]
+
+
+def service_source(head: str) -> Optional[str]:
+    if head.startswith(SESSION_MESSAGE_PREFIXES):
+        return "session"
+    if head.startswith("[Request interrupted"):
         return "other"
-    if head.startswith(OTHER_SOURCES):
+    tag = XML_OPENING.match(head)
+    return SERVICE_TAGS.get(tag[1]) if tag else None
+
+
+def prompt_source(text: Optional[str], record: Optional[dict] = None) -> Optional[str]:
+    """`human`, `notification`, `other` or None for text that is not a prompt."""
+    if not isinstance(text, str) or not (head := source_head(text)):
+        return None
+    origin = (record or {}).get("origin")
+    source = service_source(head)
+    if source == "notification" or (isinstance(origin, dict) and origin.get("kind") == "task-notification"):
+        return "notification"
+    if source or ("origin" in (record or {}) and not (isinstance(origin, dict) and origin.get("kind") == "human")):
         return "other"
     return "human"
 
@@ -140,15 +180,40 @@ def notification_fields(text: str) -> Dict[str, str]:
 
 
 def notification_blocks(text: str) -> List[Dict[str, str]]:
-    blocks = []
-    for match in NOTIFICATION.finditer(text or ""):
-        fields = {}
-        for key in ("task-id", "tool-use-id", "status", "summary", "output-file"):
-            found = re.search(rf"<{key}>(.*?)</{key}>", match.group(1), re.S)
-            if found:
-                fields[key] = found.group(1).strip()
-        blocks.append(fields)
-    return blocks
+    return [_notification_fields(match[1]) for match in NOTIFICATION.finditer(text or "")]
+
+
+def _notification_fields(body: str) -> Dict[str, str]:
+    fields = {}
+    end = 0
+    for match in NOTIFICATION_FIELD.finditer(body):
+        key, value = match.groups()
+        if key in fields or body[end:match.start()].strip():
+            return {}
+        fields[key] = value.strip()
+        end = match.end()
+    if body[end:].strip():
+        return {}
+    return {key: value for key, value in fields.items() if key not in ("note", "result", "usage")}
+
+
+def completion_notifications(text: str, payload: dict) -> List[Dict[str, str]]:
+    """Recognize delivered completion blocks, leaving ambiguous prompts pending."""
+    if "origin" in payload:
+        origin = payload["origin"]
+        if not isinstance(origin, dict) or origin.get("kind") != "task-notification":
+            return []
+        blocks = notification_blocks(text)
+    else:
+        head = source_head(text)
+        blocks = []
+        while head:
+            match = NOTIFICATION.match(head)
+            if not match:
+                return []
+            blocks.append(_notification_fields(match[1]))
+            head = source_head(head[match.end():])
+    return [fields for fields in blocks if fields.get("task-id") and fields.get("status") in TERMINAL_STATUS]
 
 
 def background_launches(entries: List[dict]) -> List[dict]:
@@ -205,7 +270,7 @@ def prompt_records(entries: List[dict]) -> Dict[str, dict]:
         if not isinstance(prompt_id, str) or text is None or prompt_id in found:
             continue
         origin = record.get("origin") if isinstance(record.get("origin"), dict) else {}
-        source = "notification" if origin.get("kind") == "task-notification" else prompt_source(text)
+        source = prompt_source(text, record)
         found[prompt_id] = {"source": source, "origin": origin.get("kind"), "turn_origin": record.get("turnOrigin"),
                             "at": timestamp(record), "record_index": index,
                             "task_id": notification_fields(text).get("task-id") if source == "notification" else None}
@@ -221,17 +286,66 @@ def launch_of(entries: List[dict], task_id: Optional[str] = None,
     return None
 
 
+def is_handback(origin: object) -> bool:
+    return isinstance(origin, dict) and origin.get("kind") == "peer" and origin.get("handback") is True
+
+
+def handback_origin(record: dict) -> Optional[dict]:
+    origin = record.get("origin")
+    if (record.get("type") == "user" and not record.get("isSidechain") and not record.get("isCompactSummary")
+            and is_handback(origin)):
+        return origin
+    return None
+
+
+def handback_launch(origin: dict, launches: List[dict]) -> Optional[dict]:
+    """Find the asynchronous Agent call identified by a client hand-back."""
+    tool_id = origin.get("handbackToolUseId")
+    if not isinstance(tool_id, str) or not tool_id.strip():
+        return None
+    senders = [origin[key] for key in ("from", "senderTaskId") if key in origin]
+    if any(not isinstance(item, str) or not item.strip() for item in senders) or len(set(senders)) > 1:
+        return None
+    sender = senders[0] if senders else None
+    launch = next((call for call in launches if call["tool_use_id"] == tool_id), None)
+    # Claude Code may use a separate call id for the hand-back. Its sender still names the launched agent.
+    if launch is None and sender:
+        launch = next((call for call in launches if call["task_id"] == sender), None)
+    if (launch and launch["tool"] in SUBAGENT_TOOLS and launch["task_id"] and not launch["failed"]
+            and (sender is None or launch["task_id"] == sender)):
+        return launch
+    return None
+
+
+def finished_subagents(entries: List[dict], launches: List[dict]) -> set:
+    finished = set()
+    for index, record in enumerate(entries):
+        origin = handback_origin(record)
+        if origin is not None:
+            launch = handback_launch(origin, launches)
+            if launch is not None and launch["record_index"] < index:
+                finished.add(launch["task_id"])
+    return finished
+
+
 def notified_tasks(entries: List[dict]) -> Dict[str, dict]:
-    """Task id -> fields of its completion notification, from prompts and queued prompts."""
+    """Task id -> fields of its completion notification, from delivered prompts."""
     found: Dict[str, dict] = {}
     for index, record in enumerate(entries):
         if record.get("type") == "queue-operation":
             continue
         text = prompt_text(record)
-        if text and "<task-notification" in text:
-            for fields in notification_blocks(text):
-                if fields.get("task-id"):
-                    found[fields["task-id"]] = dict(fields, record_index=index)
+        if not text:
+            continue
+        payload = record
+        if record.get("type") == "attachment":
+            attachment = record["attachment"]
+            if "origin" in attachment:
+                if "origin" in record and record["origin"] != attachment["origin"]:
+                    continue
+                payload = attachment
+        for fields in completion_notifications(text, payload):
+            found[fields["task-id"]] = dict(fields, record_index=index)
     return found
 
 
@@ -255,23 +369,23 @@ def stopped_tasks(entries: List[dict]) -> set:
     return stopped
 
 
-def _pending(entries: List[dict]) -> List[dict]:
-    closed = set(notified_tasks(entries)) | stopped_tasks(entries)
-    return [call for call in background_launches(entries)
+def _pending(launches: List[dict], closed: set) -> List[dict]:
+    return [call for call in launches
             if call["task_id"] and not call["failed"] and call["task_id"] not in closed]
 
 
 def pending_background_tasks(path: str, limit: int = TAIL_LIMIT) -> List[dict]:
     """Background tasks launched in the readable tail that have no completion notification yet.
 
-    A successful TaskStop closes its matching task too; a failed attempt does not.
+    A successful TaskStop or an identified subagent hand-back also closes its task.
     Tasks launched before the tail remain outside this answer.
     """
     entries = records(path, limit)
-    return _pending(entries)
+    launches = background_launches(entries)
+    return _pending(launches, set(notified_tasks(entries)) | stopped_tasks(entries) | finished_subagents(entries, launches))
 
 
-def _task_id(task: dict) -> Optional[str]:
+def task_id(task: dict) -> Optional[str]:
     for key in ("id", "task_id", "taskId"):
         value = task.get(key)
         if isinstance(value, str) and value.strip():
@@ -279,27 +393,32 @@ def _task_id(task: dict) -> Optional[str]:
     return None
 
 
-def wakeup_tasks(event: dict) -> List[dict]:
+def wakeup_tasks(event: dict, *, stopped_subagents: Optional[List[str]] = None) -> List[dict]:
     """Live and queued tasks, once per ID, minus confirmed cancellations and services."""
     from agent_workflow.registry import background
     entries = records(event.get("transcript_path") or "")
-    stopped = stopped_tasks(entries)
+    launches = background_launches(entries)
+    session_id = event.get("session_id")
+    if stopped_subagents is None and isinstance(session_id, str) and session_id:
+        from agent_workflow.registry import store
+        stopped_subagents = store.stopped_subagents(session_id)
+    stopped = stopped_tasks(entries) | finished_subagents(entries, launches) | set(stopped_subagents or ())
     tasks = event.get("background_tasks")
     live = [task for task in tasks if isinstance(task, dict)
-            and _task_id(task) not in stopped] if isinstance(tasks, list) else []
+            and task_id(task) not in stopped] if isinstance(tasks, list) else []
     found: List[dict] = []
     positions: Dict[str, int] = {}
-    for task in live + _pending(entries):
+    for task in live + _pending(launches, set(notified_tasks(entries)) | stopped):
         if not background.will_wake(task):
             continue
-        task_id = _task_id(task)
-        if task_id and task_id in positions:
-            index = positions[task_id]
+        identity = task_id(task)
+        if identity and identity in positions:
+            index = positions[identity]
             # Sparse hook entries still need the launch command for wait coverage.
             found[index] = {**task, **found[index]}
         else:
-            if task_id:
-                positions[task_id] = len(found)
+            if identity:
+                positions[identity] = len(found)
             found.append(task)
     return found
 
@@ -311,7 +430,7 @@ def turns(entries: List[dict]) -> List[dict]:
     prompts = {index for index, _ in prompt_entries(entries)}
     for index, record in enumerate(entries):
         text = prompt_text(record) if index in prompts else None
-        source = prompt_source(text)
+        source = prompt_source(text, record)
         queued = record.get("type") in ("attachment", "queue-operation")
         if source and (not active or not found) and not queued:
             entry = {"source": source, "record_index": index, "at": timestamp(record)}

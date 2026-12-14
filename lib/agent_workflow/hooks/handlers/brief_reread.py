@@ -213,9 +213,11 @@ def finished_read(entries: list, brief: Path, cwd: Path, content: bytes,
         if (type(first) is not int or type(count) is not int or type(size) is not int
                 or size != total or not 1 <= first <= size + 1 or not 0 <= count <= size - first + 1):
             continue
-        if not matches_read(part, current[first - 1:first - 1 + count], first, numbered=tool == "Read"):
+        whole_file = first == 1 and count == size
+        if not matches_read(part, current[first - 1:first - 1 + count], first, numbered=tool == "Read",
+                            allow_reminders=whole_file):
             continue
-        if first == 1 and count == size:
+        if whole_file:
             return True, ""
         if count and (read_ids is None or call_id in read_ids):
             covered.append((first, first + count - 1))
@@ -252,20 +254,36 @@ def text_lines(text: str) -> list[str]:
     return text.replace("\r\n", "\n").removesuffix("\n").split("\n") if text else []
 
 
-def matches_read(part: dict, expected: list[str], first: int, *, numbered: bool) -> bool:
+def matches_read(part: dict, expected: list[str], first: int, *, numbered: bool, allow_reminders: bool) -> bool:
     texts = visible_text(result_blocks(part))
     if not texts:
         return False
     actual = text_lines("\n".join(texts))
     if actual == expected:
         return True
-    if not numbered or len(actual) != len(expected):
+    if not numbered or len(actual) < len(expected):
         return False
     for number, (line, wanted) in enumerate(zip(actual, expected), first):
         prefix = LINE_NUMBER.match(line)
         if not prefix or prefix[1] != str(number) or line[prefix.end():] != wanted:
             return False
-    return True
+    suffix = actual[len(expected):]
+    return not suffix or (allow_reminders and bool(expected) and only_read_reminders("\n".join(suffix)))
+
+
+def only_read_reminders(text: str) -> bool:
+    remaining = text.strip()
+    found = False
+    while remaining:
+        opening = transcript.XML_OPENING.match(remaining)
+        if not opening or opening[1] != "system-reminder" or opening[0].endswith("/>"):
+            return False
+        _, closing, tail = remaining[opening.end():].partition("</system-reminder>")
+        if not closing:
+            return False
+        found = True
+        remaining = tail.strip()
+    return found
 
 
 def missing_ranges(covered: list, total: int) -> list:
