@@ -6,10 +6,12 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..paths import valid_task_id
 from .criteria import check_brief, check_delivery, criterion_warnings, run_criterion
 from .documents import (IDENTIFIER, RecordError, check_document, lower_first, render_template,
                         replace_fields, result, revision, task_index)
-from .storage import (METADATA, ReadSizeError, _journal, execute, list_names, local_path,
+from .review import check_review_rounds
+from .storage import (METADATA, ReadSizeError, Snapshot, _journal, execute, list_names, local_path,
                       read_bytes, read_document, read_relative)
 
 
@@ -154,6 +156,21 @@ def _brief(root, task_id):
     return read_relative(root, relative, "brief", task_id + "-brief")
 
 
+def task_review_check(root, task_id):
+    """Read-only review gate for launchers; briefs without review fields skip it."""
+    def check():
+        if not valid_task_id(task_id):
+            return result(2, "Для перевірки кіл ревʼю потрібен чинний ID доручення.")
+        snapshot = Snapshot(root)
+        relative = f"records/{task_id}/brief.md"
+        try:
+            raw, _ = snapshot.raw(relative)
+        except FileNotFoundError:
+            return result(1, f"Доручення {task_id} немає: не знайдено {relative}.")
+        return check_review_rounds(snapshot, task_id, raw.decode("utf-8"))
+    return _call(check)
+
+
 def task_check(root, task_id, delivery=False, run=False):
     def check():
         brief = _brief(root, task_id)
@@ -162,6 +179,10 @@ def task_check(root, task_id, delivery=False, run=False):
             checked = check_delivery(submitted["text"], brief["text"], task_id + "-delivery")
         else:
             checked = check_brief(brief["text"], task_id + "-brief")
+        if not checked["code"]:
+            review = check_review_rounds(Snapshot(root), task_id, brief["text"])
+            if review["code"]:
+                checked.update(code=review["code"], message=review["message"])
         checked["task_id"] = task_id
         checked["scope"] = "Це перевірка форми: правдивість доказів і користь результату звіряє той, хто приймає."
         if not run:
@@ -315,6 +336,9 @@ def task_transition(root, task_id, action, evidence=None, reason=None, authority
             checked = check_brief(brief["text"], task_id + "-brief")
             if checked["code"]:
                 return checked
+            review = check_review_rounds(snapshot, task_id, brief["text"])
+            if review["code"]:
+                return review
         if action in ("submit", "accept"):
             if submitted is None:
                 raise RecordError("Здачі ще немає: запиши records/{}/delivery.md за шаблоном templates/delivery.md з теки "

@@ -20,6 +20,7 @@ def configure(parser):
     location_options(check)
     live = choices.add_parser("live-check", help="перевірити форму файла звірки з живим, не його зміст")
     live.add_argument("file", metavar="<файл>", help="файл звірки в UTF-8; зразок — templates/live-check.md")
+    live.add_argument("--form", action="store_true", help="перевірити форму для здачі вимірів, розбіжності подати як знахідки")
     location_options(live)
     localize_help(parser)
 
@@ -38,12 +39,15 @@ def run(args):
         except (RecordError, ValueError) as exc:
             return output(args, result(2, "Шлях документа має лишатися в обраній темі: {}.".format(exc)))
     if is_live:
-        ok, problems = live_check.validate(files[0])
-        outcome = result(0 if ok else 1,
-                         "Форма прийнятна; позначки збігу й прийняті розбіжності вказані. "
-                         "Це перевірка форми, а не змісту: живі числа й справжність згоди не перевірено."
-                         if ok else "Live-check document format rejected.")
+        check = live_check.inspect(files[0])
+        problems = check.errors if args.form else check.readiness_errors()
         if problems:
-            outcome["errors"] = problems
+            return output(args, result(1, "Перевірку звірки з живим не пройдено.", errors=problems))
+        if args.form:
+            problem = check.decision_problem()
+            findings = [problem] if check.decisions < len(check.mismatched) else []
+            return output(args, result(0, "Форма прийнятна для здачі вимірів.", findings=findings))
+        outcome = result(0, "Форма прийнятна; позначки збігу й прийняті розбіжності вказані. "
+                         "Це перевірка форми, а не змісту: живі числа й справжність згоди не перевірено.")
         return output(args, outcome)
     return output(args, doc_check(files))

@@ -41,10 +41,9 @@ class LiveCheckDocumentTest(IsolatedTestCase):
 
     def test_each_format_refusal_is_reported_by_the_command(self):
         cases = {
-            "no-subject": GOOD.replace("Предмет: стенд atlas; середовище: dev\n", ""),
             "no-environment": GOOD.replace("; середовище: dev", ""),
             "empty-subject": GOOD.replace("стенд atlas", ""),
-            "unknown-subject": GOOD.replace("стенд atlas", "невідомий atlas"),
+            "new-kind-without-name": GOOD.replace("стенд atlas", "панель"),
             "unknown-environment": GOOD.replace("середовище: dev", "середовище: elsewhere"),
             "duplicate-field": GOOD.replace("середовище: dev", "середовище: dev; середовище: prod"),
             "duplicate-subject-line": GOOD + "Предмет: стенд atlas; середовище: dev\n",
@@ -82,6 +81,54 @@ class LiveCheckDocumentTest(IsolatedTestCase):
             with self.subTest(words=words):
                 self.path.write_text(GOOD.replace("| так |", "| ні |") + words, encoding="utf-8")
                 self.assertEqual(self.command(self.path).returncode, 0)
+
+    def test_each_mismatch_needs_its_own_decision(self):
+        text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 8 | 9 | ні |\n\n"
+        other = ACCEPTANCE.replace("Цю розбіжність приймаю", "Другий вимір приймаю")
+        for scenario, decisions, code in (("one", ACCEPTANCE, 1), ("both", ACCEPTANCE + other, 0),
+                                          ("extra", ACCEPTANCE + other * 2, 1),
+                                          ("example", ACCEPTANCE + f"```text\n{other}```\n", 1)):
+            with self.subTest(scenario=scenario):
+                self.path.write_text(text + decisions, encoding="utf-8")
+                checked = self.command(self.path)
+                self.assertEqual(checked.returncode, code, checked.stdout + checked.stderr)
+
+    def test_researcher_form_reports_pending_mismatches_and_checks_document_shape(self):
+        text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 8 | 9 | ні |\n\n" + ACCEPTANCE
+        self.path.write_text(text, encoding="utf-8")
+        reported = self.command("--form", self.path)
+        self.assertEqual(reported.returncode, 0, reported.stdout + reported.stderr)
+        self.assertIn("Форма прийнятна для здачі вимірів", reported.stdout)
+        self.assertIn("Знахідка", reported.stdout)
+        self.assertIn("другий вимір", reported.stdout)
+        outcome = json.loads(self.command("--form", self.path, "--json").stdout)
+        self.assertEqual(outcome["code"], 0)
+        self.assertIn("Рядків рішення — 1, розбіжностей — 2", outcome["findings"][0])
+        self.path.write_text(text.replace("Живе джерело:", "Джерело:"), encoding="utf-8")
+        self.assertEqual(self.command("--form", self.path).returncode, 1)
+
+    def test_following_measurement_tables_count_and_other_tables_do_not(self):
+        text = GOOD + "\n| джерело | час | версія | статус |\n|---|---|---|---|\n| API | 8 | 9 | ні |\n"
+        self.path.write_text(text, encoding="utf-8")
+        self.assertEqual(self.command(self.path).returncode, 0)
+        table = "\n| що | живе | у нас | збіг |\n|---|---|---|---|\n| другий вимір | 8 | 9 | ні |\n"
+        self.path.write_text(text + table, encoding="utf-8")
+        self.assertEqual(self.command(self.path).returncode, 1)
+        self.path.write_text(text + table + "\n" + ACCEPTANCE, encoding="utf-8")
+        self.assertEqual(self.command(self.path).returncode, 0)
+
+    def test_legacy_document_without_scope_still_passes_form(self):
+        self.path.write_text(GOOD.replace("Предмет: стенд atlas; середовище: dev\n", ""), encoding="utf-8")
+        self.assertEqual(self.command(self.path).returncode, 0)
+
+    def test_arbitrary_subject_kind_and_explicit_coordinates(self):
+        text = GOOD.replace("стенд atlas", "Панель Atlas").replace(
+            "середовище: dev", "середовище: staging; версія: RC-2; зріз: Sample-A")
+        self.path.write_text(text, encoding="utf-8")
+        self.assertEqual(self.command(self.path).returncode, 0)
+        scope, errors = live_check.scope_header(text)
+        self.assertEqual(errors, [])
+        self.assertEqual(scope, live_check.Scope("панель atlas", "stage", "RC-2", "Sample-A"))
 
     def test_missing_file_and_invalid_utf8_are_format_failures(self):
         self.path.unlink()

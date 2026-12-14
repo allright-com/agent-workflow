@@ -5,7 +5,7 @@ import io
 import json
 from unittest import mock
 
-from tests.live_checks import GOOD
+from tests.live_checks import ACCEPTANCE, GOOD
 from tests.plugin.helpers import IsolatedTestCase
 from tests.plugin.test_transcript import final, user_prompt
 
@@ -66,6 +66,27 @@ class ReadinessStopTest(IsolatedTestCase):
                 answer = self.stop("Стенд atlas на dev версія {} зріз {} готовий. Доказ: `LIVE_CHECK_stand.md`."
                                    .format(version, snapshot))
                 self.assertEqual(answer is None, passes)
+
+    def test_form_only_findings_do_not_cover_manager_readiness(self):
+        text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 4 | 5 | ні |\n\n" + ACCEPTANCE
+        self.path.write_text(text, encoding="utf-8")
+        form_run = "Стенд atlas готовий на dev. Перевірка `agent-workflow doc live-check --form LIVE_CHECK_stand.md`."
+        self.assertIsNotNone(self.stop(form_run))
+        decision = ACCEPTANCE.replace("Цю розбіжність приймаю", "Другий вимір приймаю")
+        self.path.write_text(text + decision, encoding="utf-8")
+        self.assertIsNone(self.stop("Стенд atlas готовий на dev. Доказ `LIVE_CHECK_stand.md`."))
+
+    def test_cited_subject_kind_uses_strict_form_and_literal_coordinates(self):
+        good = GOOD.replace("стенд atlas", "панель atlas").replace(
+            "середовище: dev", "середовище: dev; версія: RC-2; зріз: Sample-A")
+        claim = "Панель ATLAS готова на dev версії RC-2 зрізу Sample-A. Доказ `LIVE_CHECK_stand.md`."
+        self.path.write_text(good.replace("| так |", "| ні |"), encoding="utf-8")
+        self.assertIsNotNone(self.stop(claim))
+        self.path.write_text(good, encoding="utf-8")
+        self.assertIsNone(self.stop(claim))
+        for old, new in (("RC-2", "rc-2"), ("Sample-A", "Sample-B"), ("dev", "test"), ("ATLAS", "OTHER")):
+            with self.subTest(coordinate=old):
+                self.assertIsNotNone(self.stop(claim.replace(old, new)))
 
     def test_uncited_invalid_and_legacy_files_do_not_cover_the_claim(self):
         self.assertIsNotNone(self.stop("Стенд atlas готовий на dev."))

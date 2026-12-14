@@ -1,0 +1,137 @@
+"""Check the review limit at the document commands and the launcher entry point."""
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+
+from tests.plugin.helpers import IsolatedTestCase, ROOT
+from tests.records.support import fill_brief
+
+from agent_workflow import records
+
+
+class ReviewRoundsTest(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.topic = self.tmp / "topic"
+        initialized = records.topic_init(self.topic, "Навчальні звіти", "lead", prefix="report")
+        self.assertEqual(initialized["code"], 0, initialized)
+
+    def brief(self, number, subject, kind="виправлення"):
+        task = f"report-{number}"
+        path = self.topic / "records" / task / "brief.md"
+        path.parent.mkdir()
+        path.write_text(f"---\nkind: brief\nformat: 1\nid: {task}-brief\nowner: lead\nstatus: ready\n---\n",
+                        encoding="utf-8")
+        fill_brief(self.topic, task)
+        source = path.read_text(encoding="utf-8")
+        fields = f"Вид роботи за ревʼю: {kind}\n" if kind else ""
+        if subject is not None:
+            fields += f"Предмет ревʼю: {subject}\n"
+        path.write_text(source.replace("## Що зробити\n\n", f"## Що зробити\n\n{fields}\n"), encoding="utf-8")
+        return path
+
+    def command(self, *args):
+        process = subprocess.run([sys.executable, "-I", str(ROOT / "lib/agent_workflow/cli.py"),
+                                  "task", *args, "--json", "--topic", str(self.topic)],
+                                 capture_output=True, text=True)
+        outcome = json.loads(process.stdout)
+        self.assertEqual(process.returncode, outcome["code"], outcome)
+        return outcome
+
+    def test_fourth_fix_requires_one_valid_human_decision(self):
+        self.brief(7, "Samples/Notes#08")
+        self.brief(8, "https://github.com/samples/notes/pull/8")
+        self.brief(9, "samples/notes.git#8")
+        fourth = self.brief(10, "samples/notes#8")
+        for number in (7, 8, 9):
+            self.assertEqual(self.command("check", f"report-{number}")["code"], 0)
+
+        refused = self.command("check", "report-10", "--run")
+        self.assertEqual(refused["code"], 1, refused)
+        self.assertNotIn("checks", refused)
+        for part in ("report-7, report-8, report-9", "Слово людини:", "звузити обіцянку чи змінити спосіб"):
+            self.assertIn(part, refused["message"])
+
+        base = fourth.read_text(encoding="utf-8")
+        decision = "Слово людини: «Звужуємо обіцянку» (14.02 10:15)\n"
+        for invalid in (decision.replace("14.02", "31.02"), decision.replace("«Звужуємо обіцянку»", "«   »"),
+                        decision * 2, f"```text\n{decision}```\n"):
+            with self.subTest(decision=invalid):
+                fourth.write_text(base + "\n" + invalid, encoding="utf-8")
+                self.assertEqual(self.command("check", "report-10")["code"], 1)
+        fourth.write_text(base + "\n" + decision, encoding="utf-8")
+        self.assertEqual(self.command("check", "report-10")["code"], 0)
+
+    def test_cancellation_other_subjects_and_non_fixes_leave_the_slot_available(self):
+        subject = "sample-report"
+        self.brief(1, subject)
+        self.brief(2, subject)
+        self.brief(3, subject)
+        self.brief(4, "another-report")
+        self.brief(5, subject, "повторний прохід")
+        self.brief(6, subject, None)
+        self.brief(7, subject)
+
+        refused = self.command("check", "report-7")
+        self.assertEqual(refused["code"], 1, refused)
+        cancelled = self.command("cancel", "report-3", "--reason", "Роботу знято", "--authority", "Рішення людини")
+        self.assertEqual(cancelled["code"], 0, cancelled)
+        self.assertEqual(self.command("check", "report-7")["code"], 0)
+        self.assertEqual(self.command("check", "report-5")["code"], 0)
+        self.assertEqual(self.command("check", "report-6")["code"], 0)
+        self.assertEqual(self.command("check", "report-4")["code"], 0)
+
+    def test_a_fix_must_name_one_subject(self):
+        for number, subject in enumerate((None, "", "sample\nПредмет ревʼю: other"), 1):
+            with self.subTest(subject=subject):
+                self.brief(number, subject)
+                outcome = self.command("check", f"report-{number}")
+                self.assertEqual(outcome["code"], 1, outcome)
+                self.assertIn("Предмет ревʼю:", outcome["message"])
+
+    def test_topic_index_keeps_earlier_rounds_after_a_task_prefix_change(self):
+        def new_fix():
+            created = records.task_new(self.topic, "Виправлення звіту")
+            self.assertEqual(created["code"], 0, created)
+            task = created["task_id"]
+            fill_brief(self.topic, task)
+            path = self.topic / "records" / task / "brief.md"
+            text = path.read_text(encoding="utf-8")
+            path.write_text(text + "\nВид роботи за ревʼю: виправлення\nПредмет ревʼю: sample\n", encoding="utf-8")
+            return task
+
+        old = [new_fix() for _ in range(3)]
+        topic = self.topic / "topic.md"
+        text = topic.read_text(encoding="utf-8")
+        topic.write_text(text.replace('task-prefix: "report"', 'task-prefix: "fix"'), encoding="utf-8")
+        fourth = new_fix()
+        self.assertEqual(fourth, "fix-1")
+        outcome = self.command("check", fourth)
+        self.assertEqual(outcome["code"], 1, outcome)
+        self.assertIn(", ".join(old), outcome["message"])
+        self.assertEqual(self.command("check", old[0])["code"], 0)
+
+    def test_review_refusal_leaves_the_task_unstarted(self):
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        fourth = self.brief(4, "sample")
+        before = fourth.read_bytes()
+        self.assertEqual(self.command("start", "report-4")["code"], 1)
+        self.assertEqual(fourth.read_bytes(), before)
+        self.assertFalse((fourth.parent / "history").exists())
+
+    def test_launcher_can_reuse_the_review_limit_without_changing_the_brief(self):
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        fourth = self.brief(4, "sample")
+        self.brief(5, None, None)
+        check = getattr(records, "task_review_check", None)
+        self.assertTrue(callable(check), "The launcher needs the read-only review check.")
+        before = fourth.read_bytes()
+        self.assertEqual(check(self.topic, "report-4")["code"], 1)
+        self.assertEqual(check(self.topic, "report-5")["code"], 0)
+        self.assertEqual(fourth.read_bytes(), before)
+        fourth.write_bytes(before + "\nСлово людини: «Змінюємо спосіб» (14.02 10:15)\n".encode())
+        self.assertEqual(check(self.topic, "report-4")["code"], 0)

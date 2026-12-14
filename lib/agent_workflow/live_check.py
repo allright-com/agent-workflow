@@ -14,7 +14,7 @@ from typing import Optional
 HEADER = ("що", "живе", "у нас", "збіг")
 FILE_NAME = re.compile(r"(?:~|/)?[\w./-]*LIVE_CHECK_[\w.-]+\.md")
 HUMAN_ACCEPTED = re.compile(
-    r"(?m)^Розбіжність прийня(?:в власник|ла людина):[^\S\n]*«[^»\n]{3,}»[^\S\n]*"
+    r"^Розбіжність прийня(?:в власник|ла людина):[^\S\n]*«([^«»\n]{3,})»[^\S\n]*"
     r"\(\d{1,2}\.\d{2}(?:\.\d{4})? \d{1,2}:\d{2}\)[^\S\n]*$"
 )
 UNCHECKED = re.compile(r"(?i)на\s+живому\s+не\s+звірен|не\s+звірен\w*\s+з\s+живим|звірки\s+з\s+живим\s+(?:ще\s+)?немає")
@@ -81,18 +81,42 @@ class Claim:
     unchecked: bool = False
 
 
+@dataclass(frozen=True)
+class LiveCheck:
+    scope: Optional[Scope]
+    errors: list[str]
+    mismatched: list[str]
+    decisions: int = 0
+
+    def decision_problem(self):
+        count = len(self.mismatched)
+        if self.decisions == count:
+            return None
+        detail = f"Рядків рішення — {self.decisions}, розбіжностей — {count}."
+        if self.mismatched:
+            detail += ' Виміри зі збігом "ні" — ' + ', '.join(self.mismatched)[:300] + '.'
+        return detail
+
+    def readiness_errors(self):
+        problem = self.decision_problem()
+        if self.errors or problem is None:
+            return self.errors
+        return [problem + ' Для кожного "ні" потрібен окремий рядок рішення людини.']
+
+
 def normalized(value):
     return " ".join(value.casefold().strip(" `\"«».,:").split())
 
 
 def subject_kind(word):
     word = word.casefold()
-    for stem, kind in (("сторін", "сторінка"), ("середовищ", "середовище"),
-                       ("пісочниц", "пісочниця"), ("стенд", "стенд"),
-                       ("звіт", "звіт"), ("доступ", "доступ"), ("дев", "дев"), ("прод", "прод")):
-        if word.startswith(stem):
-            return kind
-    return None
+    if SUBJECT.fullmatch(word):
+        for stem, kind in (("сторін", "сторінка"), ("середовищ", "середовище"),
+                           ("пісочниц", "пісочниця"), ("стенд", "стенд"),
+                           ("звіт", "звіт"), ("доступ", "доступ"), ("дев", "дев"), ("прод", "прод")):
+            if word.startswith(stem):
+                return kind
+    return word
 
 
 def environment(value):
@@ -102,73 +126,83 @@ def environment(value):
 def scope_header(text):
     """Return the declared subject and environment, or a format error."""
     lines = re.findall(r"(?im)^Предмет:[^\n]*", text)
-    error = ["Subject and environment are required once, with fields separated by semicolons."]
+    if not lines:
+        return None, []
+    error = ['Рядок "Предмет:" має один раз називати вид і назву предмета та середовище. '
+             'Поля відокремлюй крапкою з комою.']
     if len(lines) != 1:
         return None, error
     fields = {}
     for part in lines[0].split(";"):
         key, separator, value = part.partition(":")
-        key, value = normalized(key), normalized(value)
+        key, value = normalized(key), value.strip()
         if not separator or key not in SCOPE_KEYS or not value or key in fields:
             return None, error
         fields[key] = value
-    subject = fields.get("предмет", "")
-    head = SUBJECT.match(subject)
-    env = environment(fields.get("середовище", ""))
-    if not head or not env:
+    kind, _, name = normalized(fields.get("предмет", "")).partition(" ")
+    env = environment(normalized(fields.get("середовище", "")))
+    if not env or not (kind and (name or SUBJECT.fullmatch(kind))):
         return None, error
-    subject = subject_kind(head.group()) + subject[head.end():]
+    subject = " ".join(part for part in (subject_kind(kind), name) if part)
     return Scope(subject, env, fields.get("версія"), fields.get("зріз")), []
 
 
 def rows_of(text):
     rows = []
+    in_table = in_measurements = False
     for line in text.splitlines():
         line = line.strip()
         if not (line.startswith("|") and line.endswith("|")):
+            in_table = in_measurements = False
             continue
-        cells = [cell.strip() for cell in line.strip("|").split("|")]
-        if all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+        cells = [cell.strip() for cell in line[1:-1].split("|")]
+        if not in_table:
+            in_table = True
+            in_measurements = tuple(cell.lower() for cell in cells) == HEADER
+            if in_measurements and not rows:
+                rows.append(cells)
             continue
-        rows.append(cells)
+        if in_measurements and not all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
+            rows.append(cells)
     return rows
 
 
-def validate(path):
-    """Check file structure, never measurements, the live system, or human consent."""
+def inspect(path):
+    """Read one version of the document for both form and readiness checks."""
     try:
-        text = Path(path).read_text(encoding="utf-8")
+        text = prose_from_fences(Path(path).read_text(encoding="utf-8"), retain_plain=False)
     except (OSError, UnicodeDecodeError) as error:
-        return False, [f"Cannot read file: {type(error).__name__}"]
-    _, problems = scope_header(text)
+        return LiveCheck(None, [f"Не вдалося прочитати файл ({type(error).__name__})."], [])
+    scope, problems = scope_header(text)
     if not re.match(r"#\s*Звірка з живим\b", text.lstrip()):
-        problems.append("The first line must start with # Звірка з живим: <subject>.")
+        problems.append('Почни файл із заголовка "# Звірка з живим: <предмет>".')
     if not re.search(r"(?m)^Живе джерело:[^\S\n]*\S", text):
-        problems.append("A nonempty Живе джерело: line is required.")
+        problems.append('Заповни рядок "Живе джерело:".')
     if not re.search(r"(?m)^Знято:[^\S\n]*\d{1,2}\.\d{2}(?:\.\d{4})?[^\S\n]+\d{1,2}:\d{2}", text):
-        problems.append("A Знято: DD.MM HH:MM timestamp is required.")
+        problems.append('Заповни рядок "Знято:" у форматі ДД.ММ ГГ:ХХ.')
     rows = rows_of(text)
-    header = tuple(cell.lower() for cell in rows[0]) if rows else ()
-    if header != HEADER:
-        problems.append("The table must start with | що | живе | у нас | збіг |.")
-        return False, problems
-    body = rows[1:]
-    if not body:
-        problems.append("The table must contain at least one measurement.")
+    if not rows:
+        problems.append("Додай таблицю із заголовком | що | живе | у нас | збіг |.")
+    elif len(rows) == 1:
+        problems.append("Додай до таблиці принаймні один рядок виміру.")
     mismatched = []
-    for cells in body:
+    for cells in rows[1:]:
         verdict = cells[-1].lower() if len(cells) == 4 else ""
         if verdict not in ("так", "ні"):
-            problems.append(f"Row «{' | '.join(cells)[:80]}»: збіг must be так or ні.")
+            problems.append(f'Вкажи збіг "так" або "ні" у рядку «{" | ".join(cells)[:80]}».')
         elif verdict == "ні":
             mismatched.append(cells[0])
-    if mismatched and not HUMAN_ACCEPTED.search(text):
-        problems.append("Mismatched rows: " + "; ".join(mismatched)[:300]
-                        + " — human acceptance requires quoted words and a DD.MM HH:MM timestamp.")
+    decisions = sum(1 for line in text.splitlines() if (match := HUMAN_ACCEPTED.fullmatch(line)) and match[1].strip())
+    return LiveCheck(scope, problems, mismatched, decisions)
+
+
+def validate(path):
+    """Check document form and its decision lines for readiness callers."""
+    problems = inspect(path).readiness_errors()
     return not problems, problems
 
 
-def prose_from_fences(text):
+def prose_from_fences(text, retain_plain=True):
     """Plain fences can contain messages for people, so retain their bodies."""
     lines = []
     fence = None
@@ -177,7 +211,7 @@ def prose_from_fences(text):
         marker = re.match(r"^[ \t]*(`{3,}|~{3,})([^\r\n]*)", line)
         if fence is None and marker:
             fence = marker.group(1)
-            keep = marker.group(2).strip().casefold() in ("", "text")
+            keep = retain_plain and marker.group(2).strip().casefold() in ("", "text")
             lines.append("\n")
         elif (fence and marker and marker.group(1)[0] == fence[0]
               and len(marker.group(1)) >= len(fence) and not marker.group(2).strip()):
@@ -204,10 +238,10 @@ def sentences(text):
     return [part.strip() for part in re.split(r"(?<=[.!?…])\s+|\n+|;", text or "") if part.strip()]
 
 
-def scope_of(clause):
+def scope_of(clause, subjects=SUBJECT):
     """Recognize one nominal subject; leave ambiguous attachments undecided."""
     heads = []
-    for match in SUBJECT.finditer(clause):
+    for match in subjects.finditer(clause):
         prefix = clause[:match.start()]
         if environment(match.group()) and re.search(r"(?i)\b(?:на|у|в|з|із)\s+$", prefix):
             continue
@@ -221,7 +255,12 @@ def scope_of(clause):
     if non_product and non_product.start() < head.start():
         return None
     kind = subject_kind(head.group())
-    tail = clause[head.end():].strip()
+    coordinates = clause.rstrip(".!?…")
+    version = VERSION.search(coordinates)
+    snapshot = SNAPSHOT.search(coordinates)
+    name_end = min((field.start() for field in (version, snapshot) if field and field.start() >= head.end()),
+                   default=len(clause))
+    tail = clause[head.end():name_end].strip()
     names = []
     for token in re.findall(r"[\w./:@-]+", tail):
         token = token.strip(".:")
@@ -236,15 +275,18 @@ def scope_of(clause):
     environments = {environment(match.group()) for match in ENV.finditer(clause)}
     if len(environments) > 1:
         return None
-    version = VERSION.search(clause)
-    snapshot = SNAPSHOT.search(clause)
     return Scope(subject, next(iter(environments), None),
-                 normalized(version.group(1) or version.group(2)) if version else None,
-                 normalized(snapshot.group(1)) if snapshot else None)
+                 (version.group(1) or version.group(2)) if version else None,
+                 snapshot.group(1) if snapshot else None)
 
 
-def claims_of(text):
+def claims_of(text, other_kinds=()):
     """Keep exclusions and elliptical disclaimers inside their own statement."""
+    subject_words = SUBJECT_WORDS
+    subjects = SUBJECT
+    if other_kinds:
+        subject_words += "|" + "|".join(map(re.escape, sorted(other_kinds)))
+        subjects = re.compile(r"(?i)(?<![\w/-])(?:" + subject_words + r")(?![\w/-])")
     found = []
     disclaimed = set()
     for sentence in sentences(own_assertions(text)):
@@ -254,7 +296,7 @@ def claims_of(text):
         reported = False
         conditional = False
         parts = re.split(r"(,|\s+(?:але|проте|однак|натомість|а)\s+|\s+(?:і|й|та)\s+(?="
-                         + SUBJECT_WORDS + r"|план\b|бриф\b|дослідження\b))", sentence, flags=re.I)
+                         + subject_words + r"|план\b|бриф\b|дослідження\b))", sentence, flags=re.I)
         for clause in parts:
             if CONTRAST.fullmatch(clause):
                 reported = conditional = False
@@ -267,15 +309,17 @@ def claims_of(text):
             reported = reported or bool(REPORTED.search(clause))
             conditional = conditional or bool(CONDITION.search(clause))
             scope = scope_of(clause)
+            if scope is None and other_kinds:
+                scope = scope_of(clause, subjects)
             ready = READY.search(clause)
             non_product = NON_PRODUCT.search(clause)
-            excluded_subject = non_product and (not SUBJECT.search(clause)
-                                                or non_product.start() < SUBJECT.search(clause).start())
+            subject = subjects.search(clause)
+            excluded_subject = non_product and (not subject or non_product.start() < subject.start())
             excluded_context = bool(FUTURE.search(clause) or reported or conditional)
             if UNCHECKED.search(clause) and not excluded_context:
                 if scope:
                     disclaimed.add(scope)
-                elif (prior is not None and UNCHECKED.match(clause) and not SUBJECT.search(clause)
+                elif (prior is not None and UNCHECKED.match(clause) and not subject
                       and not non_product and not reported):
                     found[prior] = replace(found[prior], unchecked=True)
             if scope and prior is not None and scope != found[prior].scope:
@@ -310,18 +354,19 @@ def cited_checks(text, cwd):
 
 def check_scopes(text, cwd):
     scopes, failing = [], []
+    other_kinds = set()
     for path in cited_checks(text, cwd):
-        ok, problems = validate(path)
-        if not ok:
+        check = inspect(path)
+        if check.scope:
+            kind = check.scope.subject.split()[0]
+            if not SUBJECT.fullmatch(kind):
+                other_kinds.add(kind)
+        problems = check.readiness_errors()
+        if problems:
             failing.append(f"{path.name}: {problems[0]}")
-            continue
-        try:
-            scope, _ = scope_header(path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError):
-            scope = None
-        if scope:
-            scopes.append(scope)
-    return scopes, failing
+        elif check.scope:
+            scopes.append(check.scope)
+    return scopes, failing, other_kinds
 
 
 def covered(claim, scopes):
@@ -334,7 +379,11 @@ def covered(claim, scopes):
 
 def assess_claims(reply, live_cwd):
     assertions = claims_of(reply)
-    scopes, failing = check_scopes(reply, live_cwd) if assertions else ([], [])
+    if not assertions:
+        return [], []
+    scopes, failing, other_kinds = check_scopes(reply, live_cwd)
+    if other_kinds:
+        assertions = claims_of(reply, other_kinds)
     result = []
     for claim in assertions:
         if claim.scope is None:

@@ -76,6 +76,8 @@ def output(args, outcome, view="topic"):
             print("  - {}: {}".format(item.get("path", ""), lower_first(item["message"])))
         else:
             print("  - {}".format(item))
+    for item in outcome.get("findings", []):
+        print("  Знахідка — " + item)
     for item in outcome.get("documents", []):
         print("  {}: {}".format(item["path"], lower_first(item.get("message", "шапка дійсна"))))
     for item in outcome.get("checks", []):
@@ -153,7 +155,7 @@ def configure(parser):
     create.add_argument("title", metavar="<назва>", help="назва доручення")
     create.add_argument("--owner", metavar="<відповідальний>", help="відповідальний за доручення; типово — господар теми")
     mutation_options(create)
-    check = choices.add_parser("check", help="перевірити форму доручення, а з --delivery — здачі")
+    check = choices.add_parser("check", help="перевірити форму й межу кіл ревʼю, а з --delivery — ще й форму здачі")
     check.add_argument("task_id", metavar="<id>", help="ID роботи, наприклад report-1")
     check.add_argument("--delivery", action="store_true",
                        help="ще й перевірити форму здачі: чи на кожен критерій доручення є доказ")
