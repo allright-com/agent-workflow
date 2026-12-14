@@ -84,7 +84,7 @@ $ claude plugin marketplace add allright-com/agent-workflow
 
 $ claude plugin install agent-workflow@agent-workflow
 Installing plugin "agent-workflow@agent-workflow"...✔ Successfully installed plugin: agent-workflow@agent-workflow (scope: user)
-6 userConfig options not yet set — run /plugin configure agent-workflow@agent-workflow in Claude Code, or pass --config KEY=VALUE.
+…
 
 $ ~/.claude/plugins/marketplaces/agent-workflow/bin/agent-workflow setup
 Команди agent-workflow і aw встановлено в ~/.local/bin.
@@ -92,10 +92,8 @@ $ ~/.claude/plugins/marketplaces/agent-workflow/bin/agent-workflow setup
 
 - Перший `setup` запускай за повним шляхом: поза сесіями Claude Code команди плагіна в `PATH` немає, а `setup` якраз
   ставить її в `~/.local/bin`. Далі вона сама знаходить встановлену копію плагіна, навіть після оновлення.
-- «6 userConfig options not yet set» — так і має бути: без налаштувань діють типові значення
-  ([параметри](plugin.md#параметри)). Під час встановлення Claude Code 2.1.346 підказує два способи їх задати.
-  Для термінала додай `--config KEY=VALUE` до `claude plugin install`, а у відкритій сесії скористайся
-  `/plugin configure agent-workflow@agent-workflow`.
+- Без налаштувань діють типові значення. Щоб їх змінити, додай `--config KEY=VALUE` до `claude plugin install`
+  або виконай `/plugin configure agent-workflow@agent-workflow` у відкритій сесії ([параметри](plugin.md#параметри)).
 - Якщо `~/.local/bin` немає в `PATH`, `setup` надрукує рядок `export PATH=…`. Додай його в `~/.zshrc` чи `~/.bashrc` і
   відкрий новий термінал. Іншу теку для команд задає `--bin-dir <тека>`.
 - Якщо задано `CLAUDE_CONFIG_DIR`, перший `setup` —
@@ -116,7 +114,7 @@ agent-workflow doctor
 зареєстровано його хуки, політику хуків у налаштуваннях, команди `agent-workflow` і `aw` в `PATH` та службову теку
 плагіна. Без `--live` нічого платного вона не запускає. Що саме читає кожна перевірка — [doctor](plugin.md#doctor).
 
-Після встановлення випуску 0.3.0 `doctor` має показати цю версію для плагіна й команди.
+Після встановлення випуску 0.4.0 `doctor` має показати цю версію для плагіна й команди.
 
 Історичний вивід збірки 0.1.0 на Linux; домашню теку скорочено до `~`:
 
@@ -186,6 +184,18 @@ Checking for updates for plugin "agent-workflow@agent-workflow"…
 Після оновлення перезапусти сесії Claude Code; команди з `setup` самі знайдуть нову копію плагіна. Якщо оновлення
 змінило текст ролі чи її налаштування, `--resume` не продовжить сесію, розпочату до оновлення: запуск відмовить. Тоді
 почни нову сесію, а стан передай через файл стану.
+
+### Перехід з 0.3.0
+
+1. Збережи стан незакінченої роботи й шляхи до доказів перед оновленням. Через зміну профілів менеджера, виконавця
+   й дослідника `--resume` відхилить старі сесії.
+2. Онови маркетплейс першою командою вище. Для повного плагіна виконай другу команду, для набору —
+   `claude plugin update agent-workflow-kit@agent-workflow`. У скопійованому `starter/` заміни `SKILL.md` навичок
+   `verify-result` і `work-journal` у `.claude/skills/` копіями з нового стартера й перенеси свої зміни.
+3. Перезапусти Claude. Для повного плагіна виконай `agent-workflow doctor` і звір [ліміт менеджера](plugin.md#спершу-відповідь-userpromptsubmit-pretooluse)
+   (типово 5 хвилин, `0` вимикає), [дозволи MCP](plugin.md#дії-конекторів-pretooluse-mcp),
+   [`commit_author`](plugin.md#атрибуція-комітів-pretooluse-bash) і [моделі `spawn`](plugin.md#spawn)
+   (`opus` для виконавця, `sonnet` для дослідника). Почни нову сесію зі збереженого стану.
 
 ## Відкат
 

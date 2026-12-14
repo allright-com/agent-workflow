@@ -1,0 +1,108 @@
+import json
+import re
+import unittest
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+ROLE_GUIDES = {
+    "docs/agent-setup.md": "plugin.md",
+    "roles/manager.md": "../docs/plugin.md",
+}
+SKILL_DIRS = ("kit/skills", "starter/.claude/skills")
+
+
+def read(path):
+    return (ROOT / path).read_text(encoding="utf-8")
+
+
+class DocumentationTest(unittest.TestCase):
+    def test_manager_first_reply_limit(self):
+        settings = json.loads(read(".claude-plugin/plugin.json"))["userConfig"]
+        minutes = settings["turn_time_limit_min"]["default"]
+        for path, guide in {"README.md": "docs/plugin.md", **ROLE_GUIDES}.items():
+            with self.subTest(path=path):
+                content = " ".join(read(path).split())
+                self.assertRegex(content, rf"самого менеджера[^.!?]*[.]? [^.!?]*\b{minutes} хвилин")
+                self.assertIn("цілими хвилинами", content)
+                self.assertIn("`0` вимикає ліміт", content)
+                self.assertIn(f"({guide}#спершу-відповідь-userpromptsubmit-pretooluse)", content)
+
+    def test_only_executor_writes_work_state(self):
+        for path, guide in ROLE_GUIDES.items():
+            with self.subTest(path=path):
+                content = " ".join(read(path).split())
+                self.assertIn("Лише виконавець пише файл стану своєї роботи", content)
+                self.assertIn("`records/state/<id роботи>.md`", content)
+                self.assertIn(f"({guide}#межа-запису-pretooluse-write-edit-notebookedit-bash)", content)
+        self.assertNotIn("agent-workflow state new", read("roles/manager.md"))
+
+    def test_connector_permissions_and_git_attribution(self):
+        for path, guide in ROLE_GUIDES.items():
+            with self.subTest(path=path):
+                content = " ".join(read(path).split())
+                self.assertIn("однозначне читання", content)
+                self.assertIn("діалог дозволу", content)
+                self.assertIn("відмову з підказкою про `mcp_allow`", content)
+                self.assertIn(f"({guide}#дії-конекторів-pretooluse-mcp)", content)
+                for option in ("commit_author", "allow_co_authored_by"):
+                    self.assertIn(f"`{option}`", content)
+                self.assertIn(f"({guide}#атрибуція-комітів-pretooluse-bash)", content)
+
+    def test_independent_check_before_seeing_the_first_answer(self):
+        section = read("docs/app.md").split("## 9. ", 1)[1].split("## 10. ", 1)[0]
+        _, prompt = re.findall(r"```text\n(.*?)\n```", section, re.DOTALL)
+        instructions = {"docs/app.md": prompt}
+        for directory in SKILL_DIRS:
+            path = f"{directory}/verify-result/SKILL.md"
+            _, instructions[path] = read(path).split("\n3. ", 1)
+        for path, instruction in instructions.items():
+            with self.subTest(path=path):
+                normalized = " ".join(instruction.lower().split())
+                self.assertRegex(
+                    normalized,
+                    r"спершу[^.]*задачу[^.]*умови[^.]*дозволені джерела.{0,80}окремий підрахунок"
+                    r".{0,35}лише після підрахунку[^.]*першу відповідь.{0,90}порівня"
+                    r".*переліч усі (?:відкриті джерела|джерела, які відкрив)",
+                )
+
+    def test_verify_skill_keeps_five_steps_and_body_budget(self):
+        for directory in SKILL_DIRS:
+            with self.subTest(directory=directory):
+                _, header, body = read(f"{directory}/verify-result/SKILL.md").split("---\n", 2)
+                description = json.loads(header.split("description: ", 1)[1])
+                self.assertEqual(len(description), 191)
+                self.assertEqual(re.findall(r"(?m)^(\d+)\. ", body), list("12345"))
+                self.assertLessEqual(len(body), 2697)
+
+    def test_journal_example_names_the_responsible_role(self):
+        for directory in SKILL_DIRS:
+            with self.subTest(directory=directory):
+                example = read(f"{directory}/work-journal/SKILL.md").split("## Приклад запису", 1)[1]
+                self.assertRegex(example, r"(?m)^- Далі: .*\bаналітик\b")
+
+    def test_install_check_uses_defaults_without_a_count(self):
+        install = read("docs/install.md").split("## Встановлення\n", 1)[1].split("## Перевірка\n", 1)[0]
+        self.assertIn("типові значення", install)
+        self.assertNotRegex(install, r"\d+ userConfig options not yet set")
+
+    def test_doctor_check_names_the_release_version(self):
+        verification = read("docs/install.md").split("## Перевірка\n", 1)[1].split("## Оновлення\n", 1)[0]
+        self.assertIn("Після встановлення випуску 0.4.0 `doctor`", verification)
+
+    def test_upgrade_saves_work_before_updating_and_resumes_in_a_new_session(self):
+        update = read("docs/install.md").split("## Оновлення\n", 1)[1].split("## Відкат\n", 1)[0]
+        self.assertIn("### Перехід з 0.3.0\n", update)
+        update_commands, migration = update.split("### Перехід з 0.3.0\n", 1)
+        self.assertIn("claude plugin marketplace update agent-workflow", update_commands)
+        self.assertIn("claude plugin update agent-workflow@agent-workflow", update_commands)
+        self.assertEqual(re.findall(r"(?m)^(\d+)\. ", migration), list("123"))
+        _, save, upgrade, restart = re.split(r"(?m)^\d+\. ", migration)
+        for fragment in ("стан незакінченої роботи", "шляхи до доказів", "`--resume`"):
+            self.assertIn(fragment, save)
+        for fragment in ("agent-workflow-kit@agent-workflow", "`verify-result`", "`work-journal`", "свої зміни"):
+            self.assertIn(fragment, upgrade)
+        for fragment in ("agent-workflow doctor", "нову сесію зі збереженого стану", "`0`", "MCP",
+                         "`commit_author`", "`opus`", "`sonnet`"):
+            self.assertIn(fragment, " ".join(restart.split()))
+        self.assertIn("(docs/install.md#перехід-з-030)", read("README.md"))
