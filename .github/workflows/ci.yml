@@ -18,7 +18,7 @@ jobs:
       # macOS runs the interpreter colleagues have out of the box (Command Line Tools).
       PY: ${{ matrix.os == 'macos-latest' && '/usr/bin/python3' || 'python3' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           fetch-depth: 0
 
@@ -52,26 +52,26 @@ jobs:
           done
           exit $found
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
       - name: Plugin and marketplace manifests validate
-        run: npx --yes @anthropic-ai/claude-code@2.1.314 plugin validate .
+        run: npx --yes @anthropic-ai/claude-code@2.1.346 plugin validate .
 
       - name: Kit plugin manifest validates
-        run: npx --yes @anthropic-ai/claude-code@2.1.314 plugin validate kit
+        run: npx --yes @anthropic-ai/claude-code@2.1.346 plugin validate kit
 
   windows-kit:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: '3.14'
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
 
@@ -96,7 +96,7 @@ jobs:
         run: |
           CLAUDE_CODE_GIT_BASH_PATH="$(cygpath -w "$(command -v bash.exe)")"
           export CLAUDE_CODE_GIT_BASH_PATH
-          npx --yes @anthropic-ai/claude-code@2.1.314 plugin validate kit
+          npx --yes @anthropic-ai/claude-code@2.1.346 plugin validate kit
 
       - name: Kit has zero effective hooks
         run: python -m unittest tests.kit.test_packaging.KitPackagingTest.test_zero_effective_hooks -v
