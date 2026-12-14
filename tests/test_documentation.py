@@ -106,3 +106,58 @@ class DocumentationTest(unittest.TestCase):
                          "`commit_author`", "`opus`", "`sonnet`"):
             self.assertIn(fragment, " ".join(restart.split()))
         self.assertIn("(docs/install.md#перехід-з-030)", read("README.md"))
+
+    def test_upgrade_step_covers_each_installation_method(self):
+        migration = read("docs/install.md").split("### Перехід з 0.3.0\n", 1)[1]
+        upgrade = migration.split("\n2. ", 1)[1].split("\n3. ", 1)[0]
+        routes = {
+            title: " ".join(instructions.split())
+            for title, instructions in re.findall(
+                r"(?ms)^   - \*\*([^*\n]+)\.\*\* (.+?)(?=^   - |\Z)", upgrade,
+            )
+        }
+        self.assertNotIn("claude plugin", upgrade.splitlines()[0])
+        for method, plugin in (
+            ("Повний плагін у терміналі", "agent-workflow"),
+            ("Набір у терміналі", "agent-workflow-kit"),
+        ):
+            with self.subTest(method=method):
+                commands = re.findall(r"`(claude plugin [^`]+)`", routes.get(method, ""))
+                self.assertEqual(commands, [
+                    "claude plugin marketplace update agent-workflow",
+                    f"claude plugin update {plugin}@agent-workflow",
+                ])
+
+        for method, details in (
+            ("Набір у Cowork", ('"Customize"', "`allright-com/agent-workflow`", "`agent-workflow-kit`")),
+            ("Плагін із ZIP у Cowork", ("`version`", "`kit/.claude-plugin/plugin.json`", "завантаж")),
+        ):
+            with self.subTest(method=method):
+                route = routes.get(method, "")
+                self.assertNotIn("claude plugin", route)
+                for fragment in ('"Plugins"', "app.md#15-cowork", "звір у своєму застосунку", "0.4.0", *details):
+                    self.assertIn(fragment.lower(), route.lower())
+
+        for method, new_files, action in (
+            ("Копія `starter/` або ZIP репозиторію", "`.claude/skills/`", "заміни"),
+            ("Плагін із ZIP у Cowork", "`kit/skills/`", "візьми"),
+        ):
+            with self.subTest(method=method, check="save skill edits first"):
+                route = routes.get(method, "").lower()
+                self.assertNotIn("claude plugin", route)
+                save, _, update = route.partition(". ")
+                self.assertTrue(save.startswith("спершу збережи"), route)
+                for skill in ("`verify-result`", "`work-journal`"):
+                    self.assertIn(skill, save)
+                self.assertIn("`skill.md`", save)
+                self.assertIn(new_files, update)
+                self.assertIn("`agent-workflow--v0.4.0`", update)
+                self.assertRegex(update, rf"{action}.*перенеси")
+
+    def test_readme_upgrade_reminder_covers_terminal_and_app_installs(self):
+        lines = [line for line in read("README.md").splitlines() if "(docs/install.md#перехід-з-030)" in line]
+        self.assertEqual(len(lines), 1)
+        reminder = lines[0].lower()
+        for fragment in ("збережи", "стан", "шляхи до доказів", "правки", "термінал", "cowork", "стартер", "zip"):
+            with self.subTest(fragment=fragment):
+                self.assertIn(fragment, reminder)
