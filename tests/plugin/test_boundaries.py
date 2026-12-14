@@ -23,7 +23,7 @@ class ShellTest(IsolatedTestCase):
     def test_operators_quotes_and_wrappers(self):
         self.assertEqual(self.names("a 'x y' && b \"z\" | c; d"), [("a", ["x y"]), ("b", ["z"]), ("c", []), ("d", [])])
         self.assertEqual(self.names("sudo -u root env A=1 timeout 5 git status"), [("git", ["status"])])
-        self.assertEqual(self.names("nice -n 3 git push"), [("nice", ["-n", "3", "git", "push"])])
+        self.assertEqual(self.names("nice -n 3 git push"), [("git", ["push"])])
 
     def test_quoted_heredoc_body_is_data(self):
         heredoc = "cat > f <<'EOF'\ngit push\n> /etc/x\nEOF\necho ok"
@@ -140,16 +140,18 @@ class WriteScopeTest(IsolatedTestCase):
         for event in (edit(self.work / "a.py", self.work), edit(delivery, self.work),
                       bash("echo x > out.txt; sed -i 's/a/b/' out.txt", self.work),
                       bash("mv draft.md ../../records/report-3/delivery.md", self.work),
-                      bash("echo x > /tmp/scratch && echo y 2>/dev/null", self.work),
-                      bash('f=$(mktemp); echo x > "$f"', self.work),
-                      bash('echo x > "$UNKNOWN_DIR/f"', self.work)):
+                      bash("echo x > /tmp/scratch && echo y 2>/dev/null", self.work)):
             self.assertIsNone(self.decide("executor", event), event)
         for event in (edit(self.topic / "topic.md", self.work), edit(self.topic / "current" / "p.md", self.work),
                       edit(self.topic / "records" / "report-3" / "brief.md", self.work),
                       bash("echo x > ../../current/p.md", self.work), bash("cp a /etc/x", self.work),
                       bash("cd ../.. && rm -rf current", self.work),
+                      bash('f=$(mktemp); echo x > "$f"', self.work),
+                      bash('echo x > "$UNKNOWN_DIR/f"', self.work),
                       bash("tee ../other/x < a", self.work), edit(self.topic / "nb.ipynb", self.topic, "NotebookEdit")):
-            self.assertEqual(self.decide("executor", event)["decision"], "deny", event)
+            with self.subTest(event=event):
+                answer = self.decide("executor", event)
+                self.assertEqual(answer and answer["decision"], "deny")
 
     def test_delivery_heredoc_keeps_the_write_target_and_skips_literal_payload(self):
         for command in ("cat > records/report-3/delivery.md <<'EOF'", "cat > records/report-3/delivery.md <<EOF",
@@ -270,7 +272,8 @@ class WriteScopeTest(IsolatedTestCase):
         self.assertEqual(self.decide("manager", edit(self.work / "code.py", self.topic))["decision"], "deny")
         self.assertEqual(self.decide("manager", bash("echo x > /opt/elsewhere.md", self.topic))["decision"], "ask")
         self.assertIsNone(self.decide("manager", bash("echo x > " + str(self.tmp / "scratch.md"), self.topic)))
-        self.assertIsNone(self.decide("manager", bash('echo x > "$(date).md"', self.topic)))
+        answer = self.decide("manager", bash('echo x > "$(date).md"', self.topic))
+        self.assertEqual(answer and answer["decision"], "ask")
 
     def test_no_role_is_untouched(self):
         os.environ.pop("AW_ROLE", None)
@@ -283,9 +286,12 @@ class WriteScopeTest(IsolatedTestCase):
         self.assertEqual(self.decide("researcher", in_place)["decision"], "deny")
         self.assertEqual(self.decide("manager", edit(template, self.topic))["decision"], "ask")
 
-    def test_unknown_cd_keeps_the_last_literal_directory_like_the_reference(self):
-        self.assertIsNone(self.decide("executor", bash('cd "$SOMEWHERE" && rm -rf build', self.work)))
-        self.assertIsNone(self.decide("executor", bash('cd "$SOMEWHERE" && echo x > /tmp/scratch', self.work)))
+    def test_unknown_cd_requires_a_literal_directory_before_writing(self):
+        for command in ('cd "$SOMEWHERE" && rm -rf build', 'cd "$SOMEWHERE" && echo x > /tmp/scratch'):
+            with self.subTest(command=command):
+                answer = self.decide("executor", bash(command, self.work))
+                self.assertEqual(answer and answer["decision"], "deny")
+                self.assertIn("cd", answer["reason"])
 
     def test_glob_is_judged_by_its_directory(self):
         self.assertIsNone(self.decide("executor", bash("rm *.log", self.work)))

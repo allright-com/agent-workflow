@@ -1,9 +1,4 @@
-"""Read literal shell targets with the reference workspace hook's parser and fallback.
-
-This is a textual scan, not shell evaluation. Unknown programs and computed code pass through.
-A here-document body stays data unless a shell reads it as its script; an unquoted body also
-exposes the command substitutions Bash runs while expanding it.
-"""
+"""Parse the same shell forms for file boundaries and Git attribution."""
 from __future__ import annotations
 
 import os
@@ -11,18 +6,76 @@ import re
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
-CONTROL = {";", "&&", "||", "|", "&", "(", ")", "{", "}"}
+PIPES = {"|", "|&"}
+CONTROL = {";", "&&", "||", "&", "(", ")"} | PIPES
 WRITE_REDIRECTS = {">", ">>", ">|", "&>", "&>>", "<>", ">&"}
 INPUT_REDIRECTS = {"<", "<>", "<&", "<<", "<<-", "<<<"}
-OPERATORS = ("&>>", "<<<", "<<-", "&&", "||", ">>", "<<", ">&", "<&", ">|", "&>", "<>")
-HEREDOC_OPERATORS = {("<<", True), ("<<-", True)}
+OPERATORS = sorted(CONTROL | WRITE_REDIRECTS | INPUT_REDIRECTS, key=len, reverse=True)
+HEREDOC_OPERATORS = {"<<", "<<-"}
+CONTINUATIONS = {(op, True) for op in PIPES | {"&&", "||"}}
 ANSI_C = {"a": "\a", "b": "\b", "e": "\x1b", "E": "\x1b", "f": "\f", "n": "\n", "r": "\r", "t": "\t",
           "v": "\v", "\\": "\\", "'": "'", '"': '"', "?": "?"}
 ANSI_C_HEX = {"x": r"[0-9A-Fa-f]{1,2}", "u": r"[0-9A-Fa-f]{1,4}", "U": r"[0-9A-Fa-f]{1,8}"}
 ASSIGNMENT = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 VARIABLE = re.compile(r"\$(?:\{([A-Za-z_][A-Za-z0-9_]*)\}|([A-Za-z_][A-Za-z0-9_]*))")
 SHELLS = {"bash", "sh", "zsh", "dash", "ksh"}
-WRAPPERS = {"env", "command", "builtin", "exec", "sudo", "nohup", "setsid", "timeout"}
+OPERAND_TARGETS = {"tee", "touch", "rm", "unlink", "rmdir", "mkdir", "truncate", "chmod", "chown", "chgrp"}
+TRANSFERS = {"cp", "mv", "install", "ln"}
+WRITERS = SHELLS | OPERAND_TARGETS | TRANSFERS | {"git", "gh", "sed", "perl", "dd", "patch"}
+WRAPPERS = {"env", "command", "builtin", "exec", "sudo", "nohup", "setsid", "timeout", "nice", "time"}
+WRAPPER_FLAGS = {"--", "-i", "--ignore-environment", "-p", "-n", "--non-interactive", "-f", "--fork",
+                 "-w", "--wait", "--foreground", "--preserve-status"}
+WRAPPER_VALUES = {"-u", "-g", "-h", "--user", "--group", "--unset", "--adjustment", "--signal", "--kill-after"}
+DATA_READERS = {"cat", "tee", "wc", "grep", "rg", "head", "tail", "tr", "cut", "sort", "uniq", "jq", "diff",
+                "read", "printf", "echo", "true", "false"}
+READ_COMMANDS = {"cat", "echo", "printf", "pwd", "true", "false", "test", "[", "ls", "wc", "head", "tail",
+                 "grep", "cut", "tr", "date", "dirname", "basename", "which", "whoami", ":", ""}
+KEYWORDS = {"if", "then", "elif", "else", "fi", "for", "in", "do", "done", "while", "until", "case", "esac",
+            "function", "select", "coproc", "!"}
+PROBLEMS = {
+    "pipeline": "конвеєр. Запиши його в один рядок із явним джерелом даних",
+    "script": "вхідний сценарій. Збережи сценарій у файл замість heredoc і запусти його окремо",
+    "heredoc": "межі heredoc. Укажи простий маркер на окремому рядку",
+    "descriptor": "перенаправлення через дескриптор. Передай сценарій файлом",
+    "redirect": "перенаправлення. Укажи файл окремим аргументом",
+    "parent": "шлях після посилання. Укажи шлях без `..`",
+    "directory": "зміну теки. Використай `cd DIR && команда` з явним шляхом без `..`",
+    "git_directory": "ціль `git -C`. Укажи теку явно без `..`",
+    "command": "обчислене імʼя команди. Назви програму явно",
+    "compound": "умовну команду або цикл із можливим записом",
+    "indirect": "дію `{}`. Передай буквальну команду або запусти файл сценарію",
+    "depth": "вкладений сценарій глибше шести рівнів",
+    "transfer": "цілі `{}`. Укажи одне джерело й повний шлях призначення",
+    "target": "ціль запису. Укажи буквальний шлях до файла",
+    "git": "обчислені аргументи Git. Укажи команду, джерело й повідомлення явно",
+    "syntax": "команду або шлях запису. Укажи буквальний шлях",
+}
+
+
+class UnclosedQuote(ValueError):
+    """No complete line precedes the unmatched quote."""
+
+
+class Unsupported(ValueError):
+    """The command might run, but the scan cannot establish its effects."""
+
+    def __init__(self, problem, *args):
+        super().__init__(PROBLEMS[problem].format(*args))
+
+
+def uncertain(role, problem, command=""):
+    reason = (f"Не вдалося розібрати {problem}. Розділи команду на окремі виклики Bash. "
+              "Для запису файла скористайся `Write` або `Edit`.")
+    if "commit" in command:
+        reason += " Запусти `git commit` окремим викликом Bash після запису."
+    return {"decision": "ask" if role == "manager" else "deny", "reason": reason}
+
+
+class Token(str):
+    """Quote and expansion information retained after removing shell quotes."""
+    quoted = False
+    expands = False
+    substitutions: Tuple[str, ...] = ()
 
 
 class Word:
@@ -31,10 +84,9 @@ class Word:
         self.dynamic = dynamic
 
 
-class Heredoc(str):
+class Heredoc(Token):
     """A here-document delimiter; body stays None when the end of the body is unknown."""
     body: Optional[str] = None
-    quoted = False
 
 
 class Simple:
@@ -48,6 +100,8 @@ class Simple:
         self.variables = dict(variables or {})
         self.redirect_variables = dict(redirect_variables or {})
         self.redirect_cwd = redirect_cwd if redirect_cwd is not None else cwd
+        self.shell_mode = None
+        self.uncertainty = None
 
     @property
     def program(self) -> str:
@@ -66,8 +120,36 @@ def tokens(command: str) -> List[Tuple[str, bool]]:
     result: List[Tuple[str, bool]] = []
     word, started, quoted, quote, index, complete = "", False, False, "", 0, 0
     pending: List[Tuple[Heredoc, bool, bool]] = []
+    expansions = []
+    expands = False
+
+    def finish_word():
+        nonlocal word, started, quoted, expands
+        previous = result[-1][0].lstrip("0123456789") if result and result[-1][1] else None
+        if previous in HEREDOC_OPERATORS:
+            token = Heredoc(word)
+            pending.append((token, previous == "<<-", not expansions))
+        else:
+            token = Token(word)
+        token.quoted = quoted
+        token.expands = expands
+        token.substitutions = tuple(expansions)
+        result.append((token, False))
+        expansions.clear()
+        word, started, quoted, expands = "", False, False, False
+
     while index < len(command):
         char = command[index]
+        if char == "$" and quote != "'" and (quote or not command.startswith(("$'", '$"'), index)):
+            expands = True
+        if (quote != "'" and (command.startswith("$(", index) or char == "`")
+                or not quote and command.startswith(("<(", ">("), index)):
+            codes = []
+            end = substitution(command, index, codes)
+            expansions.append(codes[-1])
+            word += command[index:end]
+            started, index = True, end
+            continue
         if quote:
             if char == quote:
                 quote = ""
@@ -102,34 +184,27 @@ def tokens(command: str) -> List[Tuple[str, bool]]:
             end = command.find("\n", index)
             index = len(command) if end < 0 else end
             continue
-        elif char.isspace() or char in ";&|()<>{}":
-            if char == "{" and word.endswith("$"):
-                end = command.find("}", index)
-                if end >= 0:
-                    word += command[index:end + 1]
-                    index = end + 1
-                    continue
+        elif char in " \t\n;&|()<>":
+            # IO_NUMBER is recognized before quote removal and only against an adjacent < or >.
+            descriptor = ""
             if started:
-                if result and result[-1] in HEREDOC_OPERATORS:
-                    heredoc = Heredoc(word)
-                    heredoc.quoted = quoted
-                    # Bash keeps braces and parentheses inside the delimiter word; this scan would split it.
-                    pending.append((heredoc, result[-1][0] == "<<-", char not in "({}"))
-                    result.append((heredoc, False))
+                if char in "<>" and not quoted and re.fullmatch("[0-9]+", word):
+                    descriptor = word
+                    word, started = "", False
                 else:
-                    result.append((word, False))
-                word, started, quoted = "", False, False
+                    finish_word()
             if char == "\n":
-                result.append((";", True))
+                if not result or result[-1] not in CONTINUATIONS:
+                    result.append((";", True))
                 index += 1
                 if pending:
                     index = read_heredocs(command, index, pending)
                     pending = []
                 complete = len(result)
                 continue
-            if not char.isspace():
+            if char not in " \t":
                 operator = next((op for op in OPERATORS if command.startswith(op, index)), char)
-                result.append((operator, True))
+                result.append((descriptor + operator, True))
                 index += len(operator) - 1
         else:
             word += char
@@ -138,13 +213,15 @@ def tokens(command: str) -> List[Tuple[str, bool]]:
     if quote:
         return unclosed(result, complete)
     if started:
-        result.append((word, False))
+        finish_word()
+    if pending:
+        raise Unsupported("heredoc")
     return result
 
 
 def unclosed(result: List[Tuple[str, bool]], complete: int) -> List[Tuple[str, bool]]:
     if not complete:
-        raise ValueError("unclosed quote")
+        raise UnclosedQuote("unclosed quote")
     return result[:complete]
 
 
@@ -180,12 +257,12 @@ def ansi_c(command: str, index: int) -> Tuple[Optional[str], int]:
 
 
 def read_heredocs(command: str, start: int, pending: List[Tuple[Heredoc, bool, bool]]) -> int:
-    """Attach each body; when an end is unknown, the rest is read as commands, as the older scan did."""
+    """Attach all bodies before continuing a possibly unfinished pipeline."""
     index, bodies = start, []
     for heredoc, strip_tabs, supported in pending:
         found = heredoc_body(command, index, str(heredoc), not heredoc.quoted, strip_tabs) if supported else None
         if found is None:
-            return start
+            raise Unsupported("heredoc")
         bodies.append(found[0])
         index = found[1]
     for (heredoc, _, _), body in zip(pending, bodies):
@@ -232,7 +309,7 @@ def substitutions(text: str) -> List[str]:
 
 
 def substitution(text: str, start: int, found: List[str]) -> int:
-    """Record the code at start and the substitutions nested in it; an unclosed one keeps the rest as code."""
+    """Record a substitution and its nested commands, rejecting ambiguous boundaries."""
     if text[start] == "`":
         code, index = [], start + 1
         while index < len(text) and text[index] != "`":
@@ -240,6 +317,8 @@ def substitution(text: str, start: int, found: List[str]) -> int:
                 index += 1
             code.append(text[index])
             index += 1
+        if index == len(text):
+            raise Unsupported("syntax")
         found.append("".join(code))
         return index + 1
     index, depth, quote = start + 2, 1, ""
@@ -268,8 +347,7 @@ def substitution(text: str, start: int, found: List[str]) -> int:
                 found.append(text[start + 2:index])
                 return index + 1
         index += 1
-    found.append(text[start + 2:])
-    return len(text)
+    raise Unsupported("syntax")
 
 
 def script_text(heredoc: Heredoc) -> str:
@@ -279,39 +357,63 @@ def script_text(heredoc: Heredoc) -> str:
 
 def shell_input(args: List[str]) -> Tuple[str, Optional[str]]:
     """Where a shell reads its commands: a -c string, its standard input or a script file."""
-    command = stdin = False
+    command = stdin = noexec = interactive = False
     index = 0
     while index < len(args):
         arg = args[index]
         index += 1
         if arg in {"--", "-"}:
             break
-        if arg.startswith("--"):
-            index += arg in {"--rcfile", "--init-file"}
+        if arg in {"--rcfile", "--init-file"}:
+            index += 1
+            continue
+        if arg in {"--noprofile", "--norc", "--posix", "--login", "--restricted", "--verbose", "--debugger"}:
             continue
         if len(arg) < 2 or arg[0] not in "-+":
             index -= 1
             break
+        enabled = arg[0] == "-"
         for letter in arg[1:]:
+            if letter not in "abcefhiklmnpstuvxBCDEHOPTro":
+                raise Unsupported("script")
             command = command or letter == "c"
             stdin = stdin or letter == "s"
-            index += letter in "oO"
+            if letter == "i":
+                interactive = enabled
+            if letter == "n":
+                noexec = enabled
+            if letter in "oO" and index < len(args):
+                if letter == "o" and args[index] == "noexec":
+                    noexec = enabled
+                index += 1
+    if noexec:
+        if interactive:
+            raise Unsupported("script")
+        return "noexec", None
     operands = args[index:]
     if command:
         return "command", operands[0] if operands else None
-    return ("stdin", None) if stdin or not operands else ("file", operands[0])
+    if stdin or not operands or operands[0] in {"/dev/stdin", "/dev/fd/0"}:
+        return "stdin", None
+    if operands[0].startswith("/dev/fd/"):
+        raise Unsupported("descriptor")
+    return "file", operands[0]
 
 
 def expand_text(value: str, variables: Dict[str, str]) -> str:
+    if isinstance(value, Token) and not value.expands:
+        return value
     return VARIABLE.sub(lambda match: variables.get(match[1] or match[2], match[0]), value)
 
 
 def expand(word: Word, variables: Dict[str, str]) -> Optional[str]:
     value = expand_text(word.text, variables)
-    if word.dynamic or not value or "$" in value or "`" in value:
+    if word.dynamic or not value or "$" in value or "`" in value or value.startswith(("<(", ">(")):
         return None
     if value == "~" or value.startswith("~/"):
         value = variables.get("HOME", str(Path.home())) + value[1:]
+    elif value.startswith("~"):
+        return None
     return value
 
 
@@ -329,12 +431,39 @@ def logical(value: Optional[str], cwd: Path) -> Optional[Path]:
     return None if target is None else Path(os.path.abspath(target))
 
 
+def physical(path: Path) -> Path:
+    """Resolve existing links before walking parents, as chdir does."""
+    try:
+        return path.resolve(strict=".." in path.parts)
+    except (OSError, RuntimeError, ValueError) as error:
+        raise Unsupported("parent") from error
+
+
+def change_directory(simple: Simple) -> Path:
+    physical_mode = False
+    args = simple.args
+    if simple.variables.get("CDPATH") or simple.program == "pushd" and args and args[0].startswith(("-", "+")):
+        raise Unsupported("directory")
+    while args and args[0].startswith("-"):
+        option = args.pop(0)
+        if option == "--":
+            break
+        if not re.fullmatch("-[LP]+", option):
+            raise Unsupported("directory")
+        physical_mode = option[-1] == "P"
+    value = expand(Word(args[0]), simple.variables) if args else simple.variables.get("HOME", str(Path.home()))
+    if value is None or len(args) > 1 or any(char in value for char in "*?[{"):
+        raise Unsupported("directory")
+    return physical(resolve(value, simple.cwd)) if physical_mode else logical(value, simple.cwd)
+
+
 def writes_file(operator: str, word: Word) -> bool:
     operator = operator.lstrip("0123456789")
     return operator in WRITE_REDIRECTS and not (operator == ">&" and (word.text.isdigit() or word.text == "-"))
 
 
 def strip_wrappers(args: List[str], cwd: Path, variables: Dict[str, str]):
+    uncertainty = None
     while args and Path(args[0]).name in WRAPPERS:
         wrapper = Path(args.pop(0)).name
         while args and (args[0].startswith("-") or ASSIGNMENT.match(args[0])):
@@ -342,93 +471,183 @@ def strip_wrappers(args: List[str], cwd: Path, variables: Dict[str, str]):
             match = ASSIGNMENT.match(value)
             if match:
                 variables[match[1]] = expand_text(match[2], variables)
-            elif value in {"-u", "-g", "-h", "--user", "--group", "--chdir", "-C"} and args:
-                argument = args.pop(0)
-                if value in {"--chdir", "-C"}:
-                    cwd = resolve(expand(Word(argument), variables), cwd) or cwd
+            elif wrapper == "env" and value.startswith(("-C", "--chdir")):
+                directory = value[2:] if value.startswith("-C") else value.partition("=")[2]
+                if value in {"--chdir", "-C"} and args:
+                    directory = args.pop(0)
+                path = resolve(expand(Word(directory), variables), cwd)
+                if path is None:
+                    raise Unsupported("directory")
+                cwd = physical(path)
+            elif (value in WRAPPER_VALUES or wrapper == "nice" and value == "-n"
+                  or wrapper == "timeout" and value in {"-s", "-k"}) and args:
+                args.pop(0)
+            elif value not in WRAPPER_FLAGS and value.partition("=")[0] not in WRAPPER_VALUES:
+                uncertainty = Unsupported("indirect", wrapper)
         if wrapper == "timeout" and args:
             args.pop(0)
-    return args, cwd
+    return args, cwd, uncertainty
+
+
+def split_segment(segment):
+    args, redirects, inputs, expansions = [], [], [], []
+    items = iter(segment)
+    for text, operator in items:
+        if not operator:
+            args.append(text)
+            expansions.extend(text.substitutions)
+            continue
+        kind = text.lstrip("0123456789")
+        descriptor = text[:-len(kind)]
+        target, is_operator = next(items, (None, True))
+        if is_operator or kind not in WRITE_REDIRECTS | INPUT_REDIRECTS:
+            raise Unsupported("redirect")
+        expansions.extend(target.substitutions)
+        word = Word(target, bool(target.substitutions))
+        if writes_file(kind, word):
+            redirects.append((text, word))
+        if isinstance(target, Heredoc) and not target.quoted:
+            expansions.extend(substitutions(target.body))
+        if kind in INPUT_REDIRECTS and not descriptor.strip("0"):
+            inputs.append((kind, target))
+    return args, redirects, inputs, expansions
+
+
+def simple_command(args, redirects, cwd, variables, depth):
+    local = dict(variables)
+    while args and ASSIGNMENT.match(args[0]):
+        match = ASSIGNMENT.match(args.pop(0))
+        local[match[1]] = expand_text(match[2], local)
+    if not args:
+        variables.update(local)
+    args, directory, uncertainty = strip_wrappers(args, cwd, local)
+    argv = []
+    for arg in args:
+        value = expand_text(arg, variables)
+        argv.append(Word(value, bool(arg.substitutions) or (arg.expands and "$" in value)))
+    simple = Simple(argv, redirects, directory, depth, local, variables, cwd)
+    simple.uncertainty = uncertainty
+    return simple
+
+
+UNKNOWN_INPUT = object()
+
+
+def read_input(inputs, piped):
+    source = piped
+    for kind, target in inputs:
+        if kind in HEREDOC_OPERATORS:
+            source = script_text(target)
+            if not target.quoted and re.search(r"(?<!\\)[$`]", target.body):
+                source = UNKNOWN_INPUT
+        elif kind == "<<<":
+            source = UNKNOWN_INPUT if target.substitutions or target.expands else target + "\n"
+        elif kind == "<&" or target in {"/dev/stdin", "/dev/fd/0"}:
+            raise Unsupported("descriptor")
+        else:
+            source = None
+    return source
 
 
 def nested(code: str, cwd: Path, variables: Dict[str, str], depth: int) -> List[Simple]:
-    """An inner shell whose first line does not parse runs nothing."""
     try:
         return commands(code, cwd, variables, depth)
-    except ValueError:
-        return []
+    except Unsupported:
+        raise
+    except ValueError as error:
+        raise Unsupported("script") from error
+
+
+def validate_structure(stream):
+    """Allow read-only loops without pretending to know the directory after a branch."""
+    start = True
+    compound = may_write = False
+    for text, operator in stream:
+        if operator:
+            start = text in CONTROL
+            may_write |= text.lstrip("0123456789") in WRITE_REDIRECTS
+        elif start:
+            keyword = not text.quoted and text in KEYWORDS | {"{", "}"}
+            compound |= keyword
+            may_write |= not keyword and text not in READ_COMMANDS
+            start = keyword and text in {"if", "then", "elif", "else", "do", "while", "until", "!", "{"}
+    if compound and may_write:
+        raise Unsupported("compound")
+
+
+def validate_dispatch(simple):
+    """Only direct commands and known read-only invocations can be followed through a dispatcher."""
+    program, args = simple.program, simple.args
+    if any(char in program for char in "$`") or (simple.argv and simple.argv[0].dynamic):
+        raise Unsupported("command")
+    if program in {"popd", "eval", "source", "."}:
+        raise Unsupported("indirect", program)
+    if program not in WRITERS | READ_COMMANDS | {"find", "xargs", "cd", "pushd"}:
+        if any(os.path.basename(arg) in WRITERS for arg in args):
+            raise Unsupported("indirect", program)
+    if program == "xargs":
+        while args and args[0] in {"-0", "-r", "--null", "--no-run-if-empty"}:
+            args.pop(0)
+        if not args or args[0] not in READ_COMMANDS:
+            raise Unsupported("indirect", program)
+    if program == "find":
+        for index, arg in enumerate(args):
+            if arg == "-delete" or (arg in {"-exec", "-execdir", "-ok", "-okdir"}
+                                    and (index + 1 == len(args) or args[index + 1] not in READ_COMMANDS)):
+                raise Unsupported("indirect", program)
+    if program == "printf" and args[:1] == ["-v"]:
+        raise Unsupported("indirect", "printf -v")
 
 
 def commands(command: str, cwd: Path, variables: Optional[Dict[str, str]] = None, depth: int = 0) -> List[Simple]:
     if depth > 5:
-        return []
+        raise Unsupported("depth")
     variables = dict(os.environ if variables is None else variables)
     result, segment, parents = [], [], []
-    piped: List[str] = []  # Here-document text a pipe may carry to the next command's standard input.
-    flow: List[str] = []
-    for value, operator in tokens(command) + [(";", True)]:
+    stream = tokens(command)
+    validate_structure(stream)
+    piped = None
+    for value, operator in stream + [(";", True)]:
         if not (operator and value in CONTROL):
             segment.append((value, operator))
             continue
-        args, redirects, inputs, heredocs, descriptor, index = [], [], [], [], "", 0
-        while index < len(segment):
-            text, is_operator = segment[index]
-            if is_operator and index + 1 < len(segment):
-                target = segment[index + 1][0]
-                if writes_file(text, Word(target)):
-                    redirects.append((text, Word(target)))
-                if isinstance(target, Heredoc):
-                    heredocs.append(target)
-                if text in INPUT_REDIRECTS and descriptor in {"", "0"}:
-                    inputs.append((text, target))
-                descriptor = ""
-                index += 2
-                continue
-            if not is_operator and text.isdigit() and index + 1 < len(segment) and segment[index + 1][1]:
-                descriptor = text
-            elif not is_operator:
-                args.append(text)
-            index += 1
-        redirect_variables = dict(variables)
-        local = dict(variables)
-        while args and ASSIGNMENT.match(args[0]):
-            match = ASSIGNMENT.match(args.pop(0))
-            local[match[1]] = expand_text(match[2], local)
-        if not args:
-            variables.update(local)
-        redirect_cwd = cwd
-        args, simple_cwd = strip_wrappers(args, cwd, local)
-        # Wrapper chdir affects the textual scan just as it does in the reference.
-        cwd = simple_cwd
-        args = [expand_text(arg, local) for arg in args]
-        simple = Simple([Word(arg) for arg in args], redirects, cwd, depth, local, redirect_variables, redirect_cwd)
-        # Bash expands an unquoted body before it runs the command that reads it.
-        for heredoc in heredocs:
-            if heredoc.body is not None and not heredoc.quoted:
-                for code in substitutions(heredoc.body):
-                    result.extend(nested(code, redirect_cwd, redirect_variables, depth + 1))
-        built = bool(args or redirects)
-        if built:
-            result.append(simple)
-        if simple.program in {"cd", "pushd"}:
-            destinations = [arg for arg in simple.args if not arg.startswith("-")]
-            destination = destinations[0] if destinations else local.get("HOME", str(Path.home()))
-            cwd = logical(expand(Word(destination), local), cwd) or cwd
-        stdin = piped
-        for kind, source in inputs:
-            if kind in {"<<", "<<-"}:
-                stdin = [script_text(source)] if isinstance(source, Heredoc) and source.body is not None else []
-            else:
-                stdin = [source + "\n"] if kind == "<<<" else []
-        if simple.program in SHELLS:
-            mode, script = shell_input(simple.args)
-            for code in [script] if mode == "command" and script is not None else stdin if mode == "stdin" else []:
-                result.extend(nested(code, cwd, local, depth + 1))
-            stdin = []
-        if built:
-            flow = stdin
-        piped = flow if value == "|" else piped if value in {"(", "{"} else []
+        if not segment and (piped is not None or value in PIPES):
+            raise Unsupported("pipeline")
+        args, redirects, inputs, expansions = split_segment(segment)
         segment = []
+        for code in expansions:
+            result.extend(nested(code, cwd, variables, depth + 1))
+        simple = simple_command(args, redirects, cwd, variables, depth)
+        program = simple.program
+        if simple.argv or redirects or simple.uncertainty:
+            result.append(simple)
+        validate_dispatch(simple)
+        if program in {"cd", "pushd"}:
+            if piped is not None or value in PIPES | {"&", "||"}:
+                raise Unsupported("directory")
+            cwd = change_directory(simple)
+        stdin = read_input(inputs, piped)
+        if program in SHELLS:
+            mode, script = shell_input(simple.args)
+            if mode == "stdin":
+                if stdin is UNKNOWN_INPUT:
+                    raise Unsupported("pipeline" if piped is not None else "script")
+                script = stdin
+            elif mode != "noexec" and (not script or any(word.dynamic for word in simple.argv)
+                                       or re.match(r"^\s*[$`]", script)):
+                raise Unsupported("script")
+            simple.shell_mode = "command" if mode == "stdin" and script is not None else mode
+            if simple.shell_mode == "command" and script:
+                result.extend(nested(script, simple.cwd, simple.variables, depth + 1))
+        elif stdin is not None and program not in DATA_READERS | {"", "git", "gh"}:
+            interpreter = re.fullmatch(r"(?:python[0-9.]*|node|perl|ruby)", program)
+            if inputs or isinstance(stdin, str) or (interpreter and (not simple.args or "-" in simple.args)):
+                raise Unsupported("script")
+        if value in PIPES:
+            forwards = program == "tee" or (program == "cat" and simple.args in ([], ["-"]))
+            piped = stdin if forwards and stdin is not None else UNKNOWN_INPUT
+        else:
+            piped = None
         if value == "(":
             parents.append((cwd, dict(variables)))
         elif value == ")" and parents:

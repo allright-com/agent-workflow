@@ -1,12 +1,11 @@
 """Where each role may write: executors and researchers stay in their workdir, the manager in its topic.
 
-Covered: Write, Edit, NotebookEdit, and literal targets in Bash — redirections, tee, sed -i and perl -i,
-cp, mv, install, ln, rm, rmdir, touch, mkdir, truncate, dd of= and Git destinations, also inside scripts a
-shell reads from a here-document. Unresolved syntax and computed targets pass through, matching the
-reference workspace hook, except unresolved clone destinations.
+Check literal file targets and directory entries separately. Ambiguous shell writes require a simpler
+command from an agent or a decision from the person reviewing the manager's command.
 """
 from __future__ import annotations
 
+import getopt
 import os
 import re
 from pathlib import Path
@@ -15,6 +14,7 @@ from urllib.parse import unquote, urlsplit
 
 from agent_workflow import paths
 from agent_workflow.hooks import shell
+from agent_workflow.hooks.shell import OPERAND_TARGETS, TRANSFERS
 
 EVENTS = ("PreToolUse",)
 ORDER = 20
@@ -22,7 +22,7 @@ KIND = "guard"
 
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "NotebookEdit": "notebook_path"}
 DEVICES = {"/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty"}
-OPERAND_TARGETS = {"tee", "touch", "rm", "rmdir", "mkdir", "truncate", "chmod", "chown", "chgrp"}
+GIT_GLOBAL_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
 GIT_READS = {
     "log", "show", "diff", "status", "rev-parse", "rev-list", "ls-files", "ls-tree",
     "cat-file", "blame", "grep", "describe", "merge-base", "show-ref", "name-rev",
@@ -32,6 +32,11 @@ GIT_READS = {
 
 class PushTarget(NamedTuple):
     path: Path
+
+
+class EntryTarget(NamedTuple):
+    path: Path
+    creates_link: bool = False
 
 
 class UnknownCloneTarget(NamedTuple):
@@ -50,13 +55,17 @@ def handle(event: dict, ctx) -> Optional[dict]:
             return None
         targets = [shell.resolve(os.path.expanduser(value), cwd)]
     elif tool == "Bash" and isinstance(tool_input.get("command"), str):
-        try:
-            targets = list(bash_targets(tool_input["command"], cwd))
-        except (ValueError, OSError):
-            return None
+        targets = bash_targets(tool_input["command"], cwd)
     else:
         return None
-    answer = verdict(ctx, targets)
+    try:
+        answer = verdict(ctx, targets)
+    except shell.UnclosedQuote:
+        return None
+    except shell.Unsupported as error:
+        answer = shell.uncertain(ctx.role, error, tool_input.get("command", ""))
+    except (OSError, ValueError, RuntimeError):
+        answer = shell.uncertain(ctx.role, shell.Unsupported("syntax"), tool_input.get("command", ""))
     if answer and answer["decision"] == "ask" and tool == "Bash":
         answer["reason"] += "\n\nКоманда:\n" + tool_input["command"]
     return answer
@@ -66,19 +75,25 @@ def verdict(ctx, targets: Iterable) -> Optional[dict]:
     outside: List[str] = []
     asks: List[str] = []
     pushes: List[str] = []
+    uncertainty = None
     for target in targets:
+        if isinstance(target, shell.Unsupported):
+            uncertainty = target
+            continue
         if isinstance(target, UnknownCloneTarget):
             return {"decision": "deny", "reason": (
                 "Не вдалося визначити теку git clone й перевірити межу запису. "
                 "Укажи буквальний шлях призначення в межах своєї ролі.")}
-        push = isinstance(target, PushTarget)
-        if push:
+        push, entry = isinstance(target, PushTarget), isinstance(target, EntryTarget)
+        creates_link = entry and target.creates_link
+        if push or entry:
             target = target.path
         if target is None:
+            uncertainty = shell.Unsupported("target")
             continue
-        decision = decide(ctx, target)
-        # Name the file the kernel would reach: `..` and links make the typed path misleading.
-        shown = str(real(target))
+        physical = real(target.parent) / target.name if entry else real(target)
+        decision = decide(ctx, target, physical, creates_link)
+        shown = str(physical) if target.name == physical.name else f"{target} → {physical}"
         if push and decision:
             pushes.append(shown)
             continue
@@ -92,6 +107,8 @@ def verdict(ctx, targets: Iterable) -> Optional[dict]:
             ". Використай адресу віддаленого репозиторію замість захищеної локальної копії.")}
     if outside:
         return {"decision": "deny", "reason": deny_text(ctx, outside)}
+    if uncertainty:
+        raise uncertainty
     if asks:
         topic = ctx.topic_root or "тема не задана"
         return {"decision": "ask", "reason": (
@@ -100,27 +117,38 @@ def verdict(ctx, targets: Iterable) -> Optional[dict]:
     return None
 
 
-def decide(ctx, target: Path) -> Optional[str]:
+def decide(ctx, target: Path, physical: Path, creates_link: bool) -> Optional[str]:
     if is_device(target):
         return None
     topic = ctx.topic_root
     # Topic rules come first: a topic inside a temp directory must not turn the whole topic into scratch space.
-    in_topic = topic is not None and within(target, topic)
-    touches_topic = topic is not None and within_resolved(target, topic)
-    if not touches_topic and within_any(target, [Path(root) for root in paths.temp_roots()]):
+    named_in_topic = topic is not None and within_literal(target, topic)
+    touches_topic = topic is not None and within_resolved(physical, topic)
+    if not (named_in_topic or touches_topic) and any(within(target, Path(root), physical) for root in paths.temp_roots()):
         return None
     if ctx.role == "manager":
-        if topic is not None and within_resolved(target, topic / "work"):
+        if topic is not None and within_resolved(physical, topic / "work"):
             return "deny"
-        if not in_topic:
+        if not (named_in_topic and touches_topic):
             return "ask"
         return None
-    if ctx.workdir is not None and within(target, ctx.workdir):
+    if ctx.workdir is not None and within(target, ctx.workdir, physical):
         return None
-    # A link at the file or at its record directory must not lend this right to another file.
     for own in (delivery_file(ctx), executor_state_file(ctx)):
-        if own is not None and real(target) == real(topic) / own.relative_to(topic):
-            return None
+        if own is None or creates_link or not named_in_topic:
+            continue
+        relative = own.relative_to(topic)
+        expected = real(topic) / relative
+        # Allow an OS alias above the topic, never a different name inside the topic.
+        literal = Path(os.path.abspath(target))
+        length = len(relative.parts)
+        if (literal.parts[-length:] == relative.parts and len(literal.parts) > length
+                and real(literal.parents[length - 1]) == real(topic)
+                and physical == expected and real(target) == expected):
+            try:
+                return "deny" if target.is_symlink() or target.stat().st_nlink > 1 else None
+            except FileNotFoundError:
+                return None
     return "deny"
 
 
@@ -158,59 +186,97 @@ def deny_text(ctx, targets: List[str]) -> str:
 
 def bash_targets(command: str, cwd: Path) -> Iterable:
     for simple in shell.commands(command, cwd):
+        if simple.uncertainty:
+            yield simple.uncertainty
         yield from file_targets(simple)
         if simple.program == "git":
             yield from git_targets(simple)
 
 
-def file_targets(simple: shell.Simple) -> Iterable[Optional[Path]]:
+def file_targets(simple: shell.Simple) -> Iterable:
     """Files one command writes through redirections and its own operands; None marks a computed target."""
     for operator, word in simple.redirects:
         if shell.writes_file(operator, word):
-            yield shell.resolve(shell.expand(word, simple.redirect_variables), simple.redirect_cwd)
+            value = shell.expand(word, simple.redirect_variables)
+            yield shell.resolve(value, simple.redirect_cwd) if literal_target(value) else None
+    if simple.program in TRANSFERS:
+        yield from transfer_targets(simple)
     for word in command_targets(simple):
-        yield shell.resolve(shell.expand(word, simple.variables), simple.cwd)
+        value = shell.expand(word, simple.variables)
+        entry = simple.program in {"rm", "rmdir", "unlink"}
+        if not literal_target(value, entry):
+            yield None
+            continue
+        path = shell.resolve(value, simple.cwd)
+        if entry:
+            yield EntryTarget(path)
+        else:
+            yield path
+
+
+def literal_target(value, entry=False):
+    # A glob in the final component of rm still removes entries from a single known directory.
+    if not value or "{" in value:
+        return False
+    directory = os.path.dirname(value) if entry else value
+    return not any(char in directory for char in "*?[")
+
+
+class GitCommand(NamedTuple):
+    prefix: List[str]
+    verb: str
+    args: List[str]
+    cwd: Path
+    git_dir: Optional[str]
+    roots: List[str]
+
+
+def git_command(simple: shell.Simple) -> GitCommand:
+    """Keep the original path for the boundary and the same -C sequence for every Git check."""
+    args, cwd, variables = simple.args, simple.cwd, simple.variables
+    git_dir = variables.get("GIT_DIR")
+    roots = [variables[key] for key in ("GIT_DIR", "GIT_WORK_TREE") if variables.get(key)]
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        flag = args[index]
+        index += 1
+        if flag in GIT_GLOBAL_VALUES and index < len(args):
+            value = args[index]
+            index += 1
+        elif flag.startswith(("-C", "-c")):
+            flag, value = flag[:2], flag[2:]
+        else:
+            flag, _, value = flag.partition("=")
+        if flag == "-C" and value:
+            directory = shell.expand(shell.Word(value), variables)
+            if not literal_target(directory):
+                raise shell.Unsupported("git_directory")
+            cwd = cwd / directory
+            if ".." in cwd.parts:
+                shell.physical(cwd)
+            args[index - 1] = directory if args[index - 1] == value else "-C" + directory
+        elif flag in {"--git-dir", "--work-tree"}:
+            if flag == "--git-dir":
+                git_dir = value
+            roots.append(value)
+        elif flag == "-c" and value.lower().startswith("core.worktree="):
+            roots.append(value.split("=", 1)[1])
+    verb = args[index] if index < len(args) else ""
+    if verb != "clone" and any(word.dynamic for word in simple.argv):
+        raise shell.Unsupported("git")
+    return GitCommand(args[:index], verb, args[index + 1:], cwd, git_dir, roots)
 
 
 def git_targets(simple: shell.Simple) -> Iterable:
-    args, cwd, variables = simple.args, simple.cwd, simple.variables
-    git_dir = variables.get("GIT_DIR")
+    git = git_command(simple)
+    subcommand, rest, cwd, variables = git.verb, git.args, git.cwd, simple.variables
+    if not subcommand:
+        return
 
     def resolve(value):
         return shell.resolve(shell.expand(shell.Word(value), variables), cwd)
 
-    targets = [resolve(variables[key]) for key in ("GIT_DIR", "GIT_WORK_TREE") if variables.get(key)]
-    index = 0
-    while index < len(args):
-        arg = args[index]
-        if arg == "-C" and index + 1 < len(args):
-            cwd = resolve(args[index + 1]) or cwd
-            index += 2
-        elif arg.startswith("-C") and len(arg) > 2:
-            cwd = resolve(arg[2:]) or cwd
-            index += 1
-        elif arg in {"--git-dir", "--work-tree"} and index + 1 < len(args):
-            if arg == "--git-dir":
-                git_dir = args[index + 1]
-            targets.append(resolve(args[index + 1]))
-            index += 2
-        elif arg.startswith(("--git-dir=", "--work-tree=")):
-            if arg.startswith("--git-dir="):
-                git_dir = arg.split("=", 1)[1]
-            targets.append(resolve(arg.split("=", 1)[1]))
-            index += 1
-        elif arg in {"-c", "--config-env", "--namespace", "--super-prefix"} and index + 1 < len(args):
-            if arg == "-c" and args[index + 1].lower().startswith("core.worktree="):
-                targets.append(resolve(args[index + 1].split("=", 1)[1]))
-            index += 2
-        elif arg.startswith("-"):
-            index += 1
-        else:
-            break
-    if index >= len(args):
-        return
-    targets.append(cwd)
-    subcommand, rest = args[index], args[index + 1:]
+    targets = [cwd, *map(resolve, git.roots)]
     if subcommand == "clone":
         expanded = [shell.expand(shell.Word(arg), variables) or arg for arg in rest]
         for value in git_clone_targets(expanded, cwd):
@@ -218,15 +284,28 @@ def git_targets(simple: shell.Simple) -> Iterable:
             targets.append(destination if destination is not None else UnknownCloneTarget())
     if subcommand == "worktree" and rest and rest[0] in {"add", "move", "remove"}:
         targets.extend(resolve(arg) for arg in rest[1:] if not arg.startswith("-"))
-    for position, arg in enumerate(rest):
-        destination = (arg.split("=", 1)[1] if arg.startswith("--output=") else
-                       rest[position + 1] if arg == "--output" and position + 1 < len(rest) else None)
-        if destination:
-            yield resolve(destination)
+    yield from git_outputs(subcommand, rest, cwd, variables)
     if not git_readonly(subcommand, rest):
         yield from targets
         if subcommand == "push":
-            yield from git_push_targets(rest, cwd, git_dir, variables)
+            yield from git_push_targets(rest, cwd, git.git_dir, variables)
+
+
+def git_outputs(verb, args, cwd, variables):
+    """The file names generated under a format-patch output directory are unknown before Git runs."""
+    pending = iter(args)
+    for arg in pending:
+        if arg == "--":
+            break
+        option, equal, value = arg.partition("=")
+        if option == "--output" or (verb == "format-patch" and option == "--output-directory"):
+            destination = value if equal else next(pending, "")
+        elif verb == "format-patch" and arg.startswith("-o"):
+            destination = arg[2:] or next(pending, "")
+        else:
+            continue
+        value = shell.expand(shell.Word(destination), variables)
+        yield shell.resolve(value, cwd) if literal_target(value) else None
 
 
 def git_readonly(subcommand: str, rest: List[str]) -> bool:
@@ -359,7 +438,8 @@ def git_ref_readonly(subcommand: str, args: List[str]) -> bool:
                 index += 1
                 if index >= len(args):
                     return False
-        elif branch and (arg == "--show-current" or option in {"--color", "--column"}):
+        elif branch and (arg in {"--show-current", "--all", "--remotes", "--verbose", "--no-color"}
+                         or option in {"--color", "--column"}):
             pass
         elif arg.startswith("-") or not patterns:
             return False
@@ -386,6 +466,8 @@ def git_hash_readonly(args: List[str]) -> bool:
 
 
 def git_config_readonly(args: List[str]) -> bool:
+    if args[:1] == ["get"]:
+        args = ["--get", *args[1:]]
     actions = {"--get", "--get-all", "--get-regexp", "--list", "-l"}
     switches = {"--global", "--system", "--local", "--worktree", "--show-origin", "--show-scope",
                 "--includes", "--no-includes", "--null", "-z", "--name-only", "--fixed-value",
@@ -423,6 +505,68 @@ def git_config_readonly(args: List[str]) -> bool:
     return show_origin and (not operands or (len(operands) == 1 and "." in operands[0]))
 
 
+TRANSFER_OPTIONS = {
+    "cp": ("adfHilLnPpRrsuvx", "archive force interactive link symbolic-link dereference no-dereference "
+           "recursive remove-destination preserve no-clobber verbose"),
+    "mv": ("finuv", "force interactive no-clobber verbose"),
+    "install": ("cCdDg:m:o:psv", "compare directory group= mode= owner= preserve-timestamps strip verbose"),
+    "ln": ("dfiLnPrsv", "force interactive logical no-dereference physical relative symbolic verbose"),
+}
+
+
+def transfer_targets(simple: shell.Simple) -> Iterable:
+    """Resolve the final directory entry for every source, including -t and implicit directories."""
+    program = simple.program
+    short, long = TRANSFER_OPTIONS[program]
+    try:
+        options, operands = getopt.gnu_getopt(simple.args, short + "t:T",
+                                             long.split() + ["target-directory=", "no-target-directory"])
+    except getopt.GetoptError as error:
+        raise shell.Unsupported("transfer", program) from error
+    flags = {flag for flag, _ in options}
+    directories = [arg for flag, arg in options if flag in {"-t", "--target-directory"}]
+    exact = bool(flags & {"-T", "--no-target-directory"})
+
+    def path(arg):
+        value = shell.expand(shell.Word(arg), simple.variables)
+        if not literal_target(value):
+            raise shell.Unsupported("transfer", program)
+        return shell.resolve(value, simple.cwd)
+
+    if program == "install" and flags & {"-d", "--directory"}:
+        yield from map(path, operands)
+        return
+    if program == "ln" and len(operands) == 1 and not directories:
+        directories = ["."]
+    if len(directories) > 1 or (directories and exact) or not operands:
+        raise shell.Unsupported("transfer", program)
+    destination = path(directories[0] if directories else operands.pop())
+    if not operands:
+        raise shell.Unsupported("transfer", program)
+    directory = bool(directories) or (not exact and destination.is_dir())
+    if program == "ln" and flags & {"-n", "--no-dereference"} and destination.is_symlink():
+        directory = False
+    if not directory and len(operands) > 1:
+        raise shell.Unsupported("transfer", program)
+    for operand in operands:
+        source = path(operand)
+        if directory and operand.rstrip("/").split("/")[-1] in {"", ".", ".."}:
+            raise shell.Unsupported("transfer", program)
+        target = destination / source.name if directory else destination
+        link = program == "ln"
+        replace = program in {"mv", "ln", "install"}
+        if program == "mv":
+            yield EntryTarget(source)
+            link = source.is_symlink() or (source.is_file() and source.stat().st_nlink > 1)
+        if program == "cp":
+            link = bool(flags & {"-l", "-s", "--link", "--symbolic-link"})
+            if source.is_symlink() and flags & {"-a", "-d", "-P", "-r", "-R", "--archive", "--no-dereference",
+                                                "--recursive"}:
+                link = True
+            replace = "--remove-destination" in flags
+        yield EntryTarget(target, link) if replace or link else target
+
+
 def command_targets(simple: shell.Simple) -> List[shell.Word]:
     program, args = simple.program, simple.args
     operands = [arg for arg in args if not arg.startswith("-")]
@@ -450,16 +594,6 @@ def command_targets(simple: shell.Simple) -> List[shell.Word]:
                 else:
                     targets.append(arg)
             index += 1
-    elif program in {"cp", "mv", "install", "ln"}:
-        targets = operands if program == "mv" else operands[-1:]
-        directories = []
-        for index, arg in enumerate(args):
-            if arg in {"-t", "--target-directory"} and index + 1 < len(args):
-                directories.append(args[index + 1])
-            elif arg.startswith("--target-directory="):
-                directories.append(arg.split("=", 1)[1])
-        if directories:
-            targets = targets + directories if program == "mv" else directories
     elif program == "dd":
         targets = [arg[3:] for arg in args if arg.startswith("of=")]
     elif program == "patch":
@@ -477,10 +611,12 @@ def is_device(target: Path) -> bool:
     return text in DEVICES or text.startswith("/dev/fd/")
 
 
-def within(target: Path, root: Path) -> bool:
+def within(target: Path, root: Path, physical: Optional[Path] = None) -> bool:
     """Both the literal path and its symlink destination must stay within the boundary."""
-    if not within_resolved(target, root):
-        return False
+    return within_resolved(physical or real(target), root) and within_literal(target, root)
+
+
+def within_literal(target: Path, root: Path) -> bool:
     literal_target, literal_root = Path(os.path.abspath(target)), Path(os.path.abspath(root))
     if literal_target == literal_root or literal_root in literal_target.parents:
         return True
@@ -493,20 +629,17 @@ def within(target: Path, root: Path) -> bool:
     return False
 
 
-def within_any(target: Path, roots: Iterable[Path]) -> bool:
-    return any(within(target, root) for root in roots)
-
-
 def within_resolved(target: Path, root: Path) -> bool:
-    target, root = real(target), real(root)
+    root = real(root)
     return target == root or root in target.parents
 
 
 def real(path: Path) -> Path:
-    try:
-        return Path(os.path.realpath(path))
-    except (OSError, ValueError):
-        return Path(os.path.abspath(path))
+    if ".." in path.parts:
+        for parent in path.parents:
+            if parent.name == ".." and parent.parent.is_symlink():
+                shell.physical(parent)
+    return Path(os.path.realpath(path))
 
 
 def push_path(value, cwd, variables):
@@ -630,7 +763,7 @@ def push_addresses(addresses, entries, explicit_pushurl=False):
 
 
 def git_push_targets(args, cwd, explicit, variables):
-    cwd = Path(os.path.abspath(cwd))  # Repository discovery walks the folded parents, as before.
+    cwd = shell.physical(cwd)
     repository, operands, index, options = None, [], 0, True
     while index < len(args):
         arg = args[index]

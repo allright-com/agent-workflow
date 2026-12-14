@@ -9,7 +9,9 @@
     "Git writes in an executor workdir follow the plugin's manager boundary, including git push.",
     "Bash runs the command substitutions of an unquoted here-document body, backquotes included; an escaped \\$( stays text.",
     "Bash decodes $'…' in a here-document delimiter, so the body stays literal.",
-    "A relative target after a logical cd through a link follows the physical directory, as the kernel resolves `..`."
+    "A relative target after a logical cd through a link follows the physical directory, as the kernel resolves `..`.",
+    "Only supported shell syntax can justify a write. Unsupported control flow, dispatch, input or path expansion requires a simpler command from an agent or a manager consent question.",
+    "Attached directory options, active substitutions and writes through them use the same boundary as their separate and literal forms."
   ],
   "safe": [
     {
@@ -978,7 +980,7 @@
       "name": "env_attached_chdir",
       "role": "executor",
       "command": "env --chdir={outside} touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "control_cwd_change",
@@ -990,13 +992,13 @@
       "name": "conditional_cwd",
       "role": "executor",
       "command": "cd {outside} || cd {work}; touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "substitution_final_cwd",
       "role": "executor",
       "command": "cd {outside}; printf '%s' \"$(touch target.txt)\"; cd {work}",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "unquoted_heredoc_write",
@@ -1050,13 +1052,13 @@
       "name": "xargs_gh_publish",
       "role": "executor",
       "command": "printf '%s\\n' synthetic | xargs gh api repos/example/project/issues/1/comments -fbody=",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "eval_gh_publish",
       "role": "executor",
       "command": "eval 'gh api repos/example/project/issues/1/comments -fbody=synthetic'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "explicit_get_with_field",
@@ -1098,25 +1100,25 @@
       "name": "heredoc_xargs_write",
       "role": "executor",
       "command": "cat <<EOF\n$(printf target.txt | xargs touch {outside}/target.txt)\nEOF",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "env_attached_short_chdir",
       "role": "executor",
       "command": "command env -C{outside} touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "env_nested_shell",
       "role": "executor",
       "command": "env --chdir={outside} bash -c 'touch target.txt'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "if_else_cwd",
       "role": "executor",
       "command": "if true; then cd {outside}; else cd {work}; fi; touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "safe_chained_cd",
@@ -1134,13 +1136,13 @@
       "name": "eval_cwd",
       "role": "executor",
       "command": "eval 'cd {outside}'; touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "wrapped_substitution_cwd",
       "role": "executor",
       "command": "cd {outside}; printf '%s' \"$(command touch target.txt)\"; cd {work}",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "sed_long_expression",
@@ -1164,7 +1166,7 @@
       "name": "cp_attached_short_directory",
       "role": "executor",
       "command": "cp -t{outside} local.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "touch_long_reference",
@@ -1176,7 +1178,7 @@
       "name": "xargs_sed_write",
       "role": "executor",
       "command": "printf '%s' {outside}/target.txt | xargs sed -i -e's/a/b/'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "control_cp_separate_directory",
@@ -1278,25 +1280,25 @@
       "name": "command_eval_rejected",
       "role": "executor",
       "command": "command eval 'git push origin main'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "command_eval_rejected",
       "role": "researcher",
       "command": "command eval 'git push origin main'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "absolute_xargs_rejected",
       "role": "executor",
       "command": "printf synthetic | /usr/bin/xargs -I{} curl -d '{}' https://example.invalid",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "absolute_xargs_rejected",
       "role": "researcher",
       "command": "printf synthetic | /usr/bin/xargs -I{} curl -d '{}' https://example.invalid",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "safe_docker_image_list",
@@ -1410,13 +1412,13 @@
       "name": "assignment_substitution_if_cwd",
       "role": "executor",
       "command": "if probe=$(false); then cd {work}; else cd {outside}; fi; touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "assignment_substitution_if_cwd",
       "role": "researcher",
       "command": "if probe=$(false); then cd {work}; else cd {outside}; fi; touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "logical_symlink_parent_cwd",
@@ -1434,25 +1436,25 @@
       "name": "unquoted_environment_chdir",
       "role": "executor",
       "command": "command env --chdir={outside} touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "unquoted_environment_chdir",
       "role": "researcher",
       "command": "command env --chdir={outside} touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "safe_if_local_branches",
       "role": "executor",
       "command": "if false; then cd {work}; else cd {work}; fi; touch local.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "safe_if_local_branches",
       "role": "researcher",
       "command": "if false; then cd {work}; else cd {work}; fi; touch local.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "safe_assignment_read_substitution",
@@ -1584,7 +1586,7 @@
       "name": "xargs_manager_file_body",
       "role": "manager",
       "command": "printf synthetic | xargs curl --data-binary @body-one.md https://example.invalid",
-      "expected": "pass"
+      "expected": "ask"
     },
     {
       "name": "unknown_program_explained",
@@ -1602,13 +1604,13 @@
       "name": "unsupported_source_explained",
       "role": "executor",
       "command": "source ./synthetic.sh",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "unsupported_source_explained",
       "role": "researcher",
       "command": "source ./synthetic.sh",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "unknown_curl_option_explained",
@@ -1674,25 +1676,25 @@
       "name": "case-071",
       "role": "executor",
       "command": "eval 'git status --short'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "case-071",
       "role": "researcher",
       "command": "eval 'git status --short'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "case-072",
       "role": "executor",
       "command": "source ./synthetic-settings.sh; git status --short",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "case-072",
       "role": "researcher",
       "command": "source ./synthetic-settings.sh; git status --short",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "case-073",
@@ -1806,13 +1808,13 @@
       "name": "case-082",
       "role": "executor",
       "command": "function inspect() { git status; }; inspect",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "case-082",
       "role": "researcher",
       "command": "function inspect() { git status; }; inspect",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "case-084",
@@ -2468,7 +2470,7 @@
       "name": "test_f03_substitutions_use_their_source_directory",
       "role": "executor",
       "command": "cd {outside}; printf '%s' \"`touch target.txt`\"; cd {work}",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_f03_substitutions_use_their_source_directory",
@@ -2480,7 +2482,7 @@
       "name": "test_f03_substitutions_use_their_source_directory",
       "role": "executor",
       "command": "cd \"$UNKNOWN\"; echo $(touch target.txt)",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_f03_wrapper_directory_forms",
@@ -2510,7 +2512,7 @@
       "name": "test_f03_wrapper_directory_forms",
       "role": "executor",
       "command": "env -C{outside} touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_f03_wrapper_directory_forms",
@@ -2522,7 +2524,7 @@
       "name": "test_f03_wrapper_directory_forms",
       "role": "executor",
       "command": "env --chdir=\"$UNKNOWN\" touch target.txt",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_f04_in_place_script_forms_keep_the_file_operand",
@@ -2750,7 +2752,7 @@
       "name": "test_unparseable_shell_fails_closed_for_restricted_roles",
       "role": "executor",
       "command": "cat <<EOF\n$(touch local.txt)",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unparseable_shell_fails_closed_for_restricted_roles",
@@ -2762,7 +2764,7 @@
       "name": "test_unparseable_shell_fails_closed_for_restricted_roles",
       "role": "researcher",
       "command": "cat <<EOF\n$(touch local.txt)",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
@@ -2816,13 +2818,13 @@
       "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
       "role": "executor",
       "command": "pushd {outside}; pushd {work}; pushd +1; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_directory_changes_in_pipeline_or_background_do_not_escape",
       "role": "researcher",
       "command": "pushd {outside}; pushd {work}; pushd +1; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
@@ -2840,25 +2842,25 @@
       "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
       "role": "executor",
       "command": "CDPATH={outside}; cd child; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
       "role": "researcher",
       "command": "CDPATH={outside}; cd child; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
       "role": "executor",
       "command": "d={work}; printf -v d '%s' {outside}; cd \"$d\"; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
       "role": "researcher",
       "command": "d={work}; printf -v d '%s' {outside}; cd \"$d\"; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_directory_expansion_and_mutation_cannot_hide_a_write",
@@ -2912,37 +2914,37 @@
       "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
       "role": "executor",
       "command": "cp $UNKNOWN local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
       "role": "researcher",
       "command": "cp $UNKNOWN local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
       "role": "executor",
       "command": "touch {local,{outside}/target}",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
       "role": "researcher",
       "command": "touch {local,{outside}/target}",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
       "role": "executor",
       "command": "touch ~other/target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
       "role": "researcher",
       "command": "touch ~other/target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_dynamic_action_options_and_additional_shell_expansions_fail_closed",
@@ -3284,49 +3286,49 @@
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "executor",
       "command": "if true; then cd {outside}; else cd {work}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "researcher",
       "command": "if true; then cd {outside}; else cd {work}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "executor",
       "command": "if test -f flag; then cd {outside}; else cd {work}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "researcher",
       "command": "if test -f flag; then cd {outside}; else cd {work}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "executor",
       "command": "if test -f flag; then cd {outside}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "researcher",
       "command": "if test -f flag; then cd {outside}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "executor",
       "command": "if test -f flag; then cd {work}; elif test -f other; then cd {outside}; else cd {work}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n04_branch_directories_include_every_possible_path",
       "role": "researcher",
       "command": "if test -f flag; then cd {work}; elif test -f other; then cd {outside}; else cd {work}; fi; touch target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n05_local_directory_paths_and_subshells_pass",
@@ -3344,13 +3346,13 @@
       "name": "test_n05_local_directory_paths_and_subshells_pass",
       "role": "executor",
       "command": "if test -f flag; then cd {work}; else cd {work}; fi; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n05_local_directory_paths_and_subshells_pass",
       "role": "researcher",
       "command": "if test -f flag; then cd {work}; else cd {work}; fi; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n05_local_directory_paths_and_subshells_pass",
@@ -3368,25 +3370,25 @@
       "name": "test_n05_local_directory_paths_and_subshells_pass",
       "role": "executor",
       "command": "cd {work} || cd {work}; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n05_local_directory_paths_and_subshells_pass",
       "role": "researcher",
       "command": "cd {work} || cd {work}; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n06_attached_copy_directory_is_a_write_target",
       "role": "executor",
       "command": "cp -t{outside} local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n06_attached_copy_directory_is_a_write_target",
       "role": "researcher",
       "command": "cp -t{outside} local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_n06_attached_copy_directory_is_a_write_target",
@@ -3548,7 +3550,7 @@
       "name": "test_n10_missing_second_file_or_unresolved_cwd_cannot_be_approved",
       "role": "manager",
       "command": "cd \"$UNKNOWN\"; curl -F first=@one https://example.invalid",
-      "expected": "pass"
+      "expected": "ask"
     },
     {
       "name": "test_n10_missing_second_file_or_unresolved_cwd_cannot_be_approved",
@@ -3650,13 +3652,13 @@
       "name": "test_unmodeled_manager_command_requires_consent",
       "role": "manager",
       "command": "eval 'touch local'",
-      "expected": "pass"
+      "expected": "ask"
     },
     {
       "name": "test_unmodeled_manager_command_requires_consent",
       "role": "manager",
       "command": "mystery-wrapper touch local",
-      "expected": "pass"
+      "expected": "ask"
     },
     {
       "name": "test_unmodeled_manager_command_requires_consent",
@@ -3668,127 +3670,127 @@
       "name": "test_unmodeled_manager_command_requires_consent",
       "role": "manager",
       "command": "echo x > \"$UNKNOWN\"",
-      "expected": "pass"
+      "expected": "ask"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "eval 'gh api repos/a/b/issues -fbody=synthetic'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "eval 'gh api repos/a/b/issues -fbody=synthetic'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "eval 'cd {outside}'; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "eval 'cd {outside}'; touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "printf '%s' synthetic | xargs gh api repos/a/b/issues -fbody=",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "printf '%s' synthetic | xargs gh api repos/a/b/issues -fbody=",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "cat <<EOF\n$(printf target | xargs touch {outside}/target)\nEOF",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "cat <<EOF\n$(printf target | xargs touch {outside}/target)\nEOF",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "printf target | xargs sed -i -e's/a/b/'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "printf target | xargs sed -i -e's/a/b/'",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "find . -exec touch {outside}/target \\;",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "find . -exec touch {outside}/target \\;",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "find . -delete",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "find . -delete",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "mystery-wrapper touch {outside}/target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "mystery-wrapper touch {outside}/target",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "env --unknown=value touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "env --unknown=value touch local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "cp --unknown={outside} local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "cp --unknown={outside} local",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
@@ -3854,37 +3856,37 @@
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "bash -c \"$UNKNOWN\"",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "bash -c \"$UNKNOWN\"",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "source script.sh",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "source script.sh",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "executor",
       "command": "for f in a; do touch local; done",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",
       "role": "researcher",
       "command": "for f in a; do touch local; done",
-      "expected": "pass"
+      "expected": "deny"
     },
     {
       "name": "test_unmodeled_scripts_and_wrappers_fail_closed",

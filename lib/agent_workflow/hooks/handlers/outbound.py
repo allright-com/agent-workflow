@@ -15,7 +15,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from agent_workflow.hooks import shell
-from agent_workflow.hooks.handlers.write_scope import file_targets, git_readonly, real
+from agent_workflow.hooks.handlers.write_scope import (
+    EntryTarget, file_targets, git_command, git_outputs, git_readonly, real,
+)
 
 EVENTS = ("PreToolUse",)
 ORDER = 10
@@ -66,7 +68,6 @@ def handle(event: dict, ctx) -> Optional[dict]:
 CO_AUTHOR = re.compile(r"^[ \t]*co-authored-by[ \t]*:", re.I | re.M)
 CO_AUTHOR_TRAILER = re.compile(r"^[ \t]*co-authored-by[ \t]*[:=]", re.I)
 IDENTITY = re.compile(r"([^<>\r\n]+) <([^<>\s]+)>")
-GIT_GLOBAL_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
 COMMIT_SHORT_VALUES = dict(m="--message", F="--file", C="--reuse-message", c="--reedit-message",
                            t="--template", U="--unified")
 COMMIT_FILE_OPTIONS = {"--file", "--template"}
@@ -90,26 +91,8 @@ PUSH_CONFIG_PATTERN = (r"^(branch\..*\.(remote|pushremote)|remote\.(pushdefault|
                        r"push\.(default|recursesubmodules)|submodule\.recurse|remotes\..*)$")
 PUSH_UNKNOWN = ("Не вдалося визначити, які коміти надішле `git push`, і звірити `commit_author`. "
                 "Запусти пуш окремим викликом Bash із явним джерелом, наприклад `git push origin HEAD`.")
-MESSAGE_REWRITTEN = ("Файл повідомлення `{}` змінюється в цьому ж виклику, тож `Co-Authored-By` не перевірити "
-                     "до запису. Запиши файл окремим викликом Bash, а `git commit` запусти наступним.")
-
-
-def git_command(args, cwd):
-    """Keep Git's global options and track the directory that resolves message files."""
-    index = 0
-    while index < len(args) and args[index].startswith("-"):
-        flag = args[index]
-        if flag in GIT_GLOBAL_VALUES and index + 1 < len(args):
-            value = args[index + 1]
-            if flag == "-C" and value:
-                value = os.path.expanduser(value)
-                args[index + 1] = value
-                cwd = cwd / value
-            index += 2
-        else:
-            index += 1
-    verb = args[index] if index < len(args) else ""
-    return args[:index], verb, args[index + 1:], cwd
+MESSAGE_REWRITTEN = ("Файл повідомлення `{}` може змінитися в цьому виклику. Щоб перевірити `Co-Authored-By` "
+                     "у готовому файлі, запусти `git commit` окремим викликом Bash після запису.")
 
 
 def commit_long_option(flag):
@@ -270,6 +253,43 @@ def push_author_refusal(simple, prefix, args, expected):
     return None
 
 
+def may_change_message(commands, commit, path):
+    """Pipelines can run concurrently. Check the whole invocation, including the commit's redirections."""
+    try:
+        message = real(path)
+        for simple in commands:
+            if simple.uncertainty:
+                return True
+            program = simple.program
+            targets = list(file_targets(simple))
+            if program == "git":
+                git = git_command(simple)
+                if simple is not commit and not git_readonly(git.verb, git.args):
+                    return True
+                targets.extend(git_outputs(git.verb, git.args, git.cwd, simple.variables))
+            elif program in shell.SHELLS:
+                if simple.shell_mode not in {"command", "noexec"}:
+                    return True
+            elif program == "cp" and any(arg in {"--archive", "--recursive"} or re.match(r"^-[^-]*[arR]", arg)
+                                         for arg in simple.args):
+                return True
+            elif program not in shell.READ_COMMANDS | shell.OPERAND_TARGETS | shell.TRANSFERS | {"cd", "pushd", "dd"}:
+                return True
+            for target in targets:
+                if isinstance(target, EntryTarget):
+                    target = target.path
+                if target is None or any(char in str(target) for char in "*?[{"):
+                    return True
+                resolved = real(target)
+                if resolved == message or resolved in message.parents or resolved.is_dir():
+                    return True
+                if path.exists() and target.exists() and path.samefile(target):
+                    return True
+    except (OSError, ValueError, RuntimeError):
+        return True
+    return False
+
+
 def attribution_refusal(command, cwd, config):
     expected = config["commit_author"]
     check_message = not config["allow_co_authored_by"]
@@ -277,22 +297,17 @@ def attribution_refusal(command, cwd, config):
         return None
     try:
         commands = shell.commands(command, cwd)
-    except ValueError:
-        return None  # Bash runs nothing when the first line has invalid quoting.
-    if not any(simple.program == "git" for simple in commands):
+        invocations = [(simple, git_command(simple)) for simple in commands if simple.program == "git"]
+    except (ValueError, OSError, RuntimeError):
+        # The write guard owns the role-specific response for unsupported shell syntax.
         return None
-    changed_repository, written = False, set()
-    for simple in commands:
-        targets = {real(target) for target in file_targets(simple) if target is not None}
-        if simple.program != "git":
-            written |= targets
-            continue
-        prefix, verb, args, message_cwd = git_command(simple.args, simple.cwd)
+    changed_repository = False
+    for simple, git in invocations:
+        prefix, verb, args, message_cwd = git.prefix, git.verb, git.args, git.cwd
         if verb == "commit" and check_message:
-            # The hook reads the file now; a write earlier in this call would change what Git reads.
             for flag, value in commit_message_options(args):
                 if flag in COMMIT_FILE_OPTIONS and value not in {"", "-"} and \
-                        real(message_cwd / value) in written | targets:
+                        may_change_message(commands, simple, message_cwd / value):
                     return MESSAGE_REWRITTEN.format(value)
             try:
                 if commit_has_co_author(simple, prefix, args, message_cwd):
@@ -312,7 +327,6 @@ def attribution_refusal(command, cwd, config):
                 return refusal
         if verb and verb not in {"add", "push"} and not git_readonly(verb, args):
             changed_repository = True
-        written |= targets
     return None
 
 
