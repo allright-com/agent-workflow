@@ -278,6 +278,21 @@ class PushAttributionGuardTest(HookCase):
                 self.assert_bad_attribution("git \\\n  push origin HEAD", sha)
                 self.git("reset", "--hard", "refs/remotes/origin/main")
 
+    def test_reading_branches_and_remotes_does_not_hide_push_sources(self):
+        self.commit("Feature")
+        for query in ("branch", "branch --show-current", "branch -a", "branch -r", "branch -v",
+                      "branch --list 'feat*'", "remote", "remote -v", "remote get-url origin",
+                      "remote show origin", "status"):
+            with self.subTest(query=query):
+                self.assertEqual(self.bash(f"git {query} && git push origin HEAD"), {})
+
+        for change in ("branch -f feature HEAD", "branch new", "remote add new https://example.test/new",
+                       "remote set-url origin https://example.test/new"):
+            with self.subTest(change=change):
+                answer = self.bash(f"git {change} && git push origin HEAD")
+                self.assertEqual(answer.get("permissionDecision"), "deny")
+                self.assertIn("Не вдалося визначити, які коміти", answer["permissionDecisionReason"])
+
     def test_other_branch_and_configured_refspec_are_checked(self):
         self.git("checkout", "-q", "-b", "other")
         sha = self.commit("Other branch", author=self.colleague)

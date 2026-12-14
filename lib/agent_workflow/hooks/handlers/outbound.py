@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 from agent_workflow.hooks import shell
-from agent_workflow.hooks.handlers.write_scope import GIT_READS, file_targets, real
+from agent_workflow.hooks.handlers.write_scope import file_targets, git_readonly, real
 
 EVENTS = ("PreToolUse",)
 ORDER = 10
@@ -310,7 +310,7 @@ def attribution_refusal(command, cwd, config):
                 return PUSH_UNKNOWN
             if refusal:
                 return refusal
-        if verb and verb not in GIT_READS and verb not in {"add", "push"}:
+        if verb and verb not in {"add", "push"} and not git_readonly(verb, args):
             changed_repository = True
         written |= targets
     return None
