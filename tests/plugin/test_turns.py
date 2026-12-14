@@ -7,8 +7,10 @@ import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from unittest import mock
 
-from tests.plugin.helpers import IsolatedTestCase, fake_handler
+from tests.plugin.helpers import ROOT, IsolatedTestCase, fake_handler
 from tests.plugin.test_transcript import final, launch, notification, result, taskstop, user_prompt
 
 from agent_workflow.hooks import coordinator
@@ -156,11 +158,10 @@ class AnswerFirstTest(IsolatedTestCase):
                   "(exit code 0)</summary>\n</task-notification>")
         self.assertIn("повний результат", self.prompt(marked, "p9")["context"])
 
-    def test_time_limit_is_off_by_default_and_spares_background_wait(self):
+    def test_explicit_time_limit_spares_background_wait(self):
         self.prompt("Підготуй звіт", "p1")
         event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {},
                  "session_id": "11111111-1111-4111-8111-111111111111"}
-        self.assertIsNone(answer_first.handle(event, ctx_for("PreToolUse", event)))
         os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "1"
         state = answer_first.state_file(ctx_for("PreToolUse", event))
         data = json.loads(state.read_text(encoding="utf-8"))
@@ -170,6 +171,133 @@ class AnswerFirstTest(IsolatedTestCase):
         background = dict(event, tool_name="Bash",
                           tool_input={"command": "aw wait --children", "run_in_background": True})
         self.assertIsNone(answer_first.handle(background, ctx_for("PreToolUse", background)))
+
+
+class ManagerReplyTest(IsolatedTestCase):
+    NOW = 1_800_000_000
+    SESSION = "manager-reply"
+
+    def setUp(self):
+        super().setUp()
+        self.topic = self.make_topic()
+        self.set_role("manager", self.topic, session=self.SESSION)
+        self.path = self.tmp / "transcript.jsonl"
+
+    def write(self, *records):
+        self.path.write_text("\n".join(json.dumps(record) for record in records) + "\n", encoding="utf-8")
+
+    def user(self, text, prompt_id, ago, origin=None):
+        stamp = datetime.fromtimestamp(self.NOW - ago, timezone.utc).isoformat()
+        return dict(user_prompt(text, prompt_id, origin=origin), timestamp=stamp)
+
+    def hook(self, hook_name, elapsed=0, **fields):
+        event = dict(fields, cwd=str(self.topic), session_id=self.SESSION, transcript_path=str(self.path))
+        output = io.StringIO()
+        with mock.patch.object(answer_first.time, "time", return_value=self.NOW + elapsed):
+            code = coordinator.main(["coordinator.py", hook_name], stdin=io.StringIO(json.dumps(event)), stdout=output)
+        self.assertEqual(code, 0)
+        return json.loads(output.getvalue()).get("hookSpecificOutput", {}) if output.getvalue() else {}
+
+    def prompt(self, text, prompt_id=None):
+        fields = {"prompt_id": prompt_id} if prompt_id is not None else {}
+        return self.hook("UserPromptSubmit", prompt=text, **fields).get("additionalContext", "")
+
+    def bash(self, command, elapsed=0):
+        return self.hook("PreToolUse", elapsed, tool_name="Bash", tool_input={"command": command})
+
+    def test_manager_role_directs_launch_after_answering_a_question(self):
+        role = (ROOT / "roles" / "manager.md").read_text(encoding="utf-8")
+        self.assertIn("спершу відповідай, потім запускай", role)
+        self.assertIn("команди людині для копіювання", role)
+
+    def test_question_started_turn_does_not_hold_spawn(self):
+        self.prompt("Чому перевірка звіту падає?", "question")
+        for role in ("executor", "researcher"):
+            with self.subTest(role=role):
+                output = self.bash(f"agent-workflow spawn {role} --task report-3", elapsed=30)
+                self.assertNotIn("permissionDecision", output)
+
+    def test_default_summary_at_one_hour_excludes_current_and_service_prompts(self):
+        self.write(self.user("Перевір звіт.", "previous", 3600),
+                   self.user("Сповіщення фонової задачі.", "service", 5, origin="task-notification"),
+                   self.user("Що нового?", "current", 1, origin="human"))
+        context = self.prompt("Що нового?", "current")
+        self.assertTrue(context.startswith("Людина мовчала 1 год 0 хв."))
+        for text in ("до пʼяти рядків", "що змінилося", "чи чекає щось від неї", "Потім відповідай"):
+            self.assertIn(text, context)
+
+    def test_excludes_only_the_current_occurrence_of_repeated_text_without_id(self):
+        self.write(self.user("Є зміни?", "previous", 4200),
+                   self.user("Є зміни?", "current", 1))
+        self.assertIn("Людина мовчала 1 год 10 хв.", self.prompt("Є зміни?"))
+
+    def test_uses_newest_queued_human_message_when_current_is_not_logged(self):
+        queued = {"type": "attachment", "attachment": {
+            "type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"},
+            "prompt": "Ще перевір назву.", "timestamp": self.user("", "queued", 4260)["timestamp"]}}
+        self.write(self.user("Перевір звіт.", "previous", 7200), queued)
+        self.assertIn("Людина мовчала 1 год 11 хв.", self.prompt("Що далі?", "current"))
+
+    def test_first_prompt_and_short_pause_get_no_summary(self):
+        self.write(self.user("Що нового?", "current", 0))
+        self.assertNotIn("Людина мовчала", self.prompt("Що нового?", "current"))
+        self.write(self.user("Перевір звіт.", "previous", 3599))
+        self.assertNotIn("Людина мовчала", self.prompt("Що нового?", "current"))
+
+    def test_custom_pause_threshold_and_zero(self):
+        self.write(self.user("Перевір звіт.", "previous", 15 * 60))
+        for threshold, expect_summary in ((16, False), (15, True), (0, False)):
+            with self.subTest(threshold=threshold):
+                os.environ["CLAUDE_PLUGIN_OPTION_AWAY_SUMMARY_MIN"] = str(threshold)
+                self.assertEqual("Людина мовчала 15 хв." in self.prompt("Що нового?", "current"), expect_summary)
+
+    def assert_service_reply(self, context, source):
+        for text in (source, "одним рядком", "файл стану", "Чекає від тебе:"):
+            self.assertIn(text, context)
+        self.assertNotIn("Людина мовчала", context)
+        self.assertNotIn("Ліміт часу на відповідь", context)
+        self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=600))
+
+    def test_background_notification_gets_service_reply_instructions(self):
+        self.write(self.user("Перевір звіт.", "previous", 7200))
+        context = self.prompt(note_text("task", "tool"), "note")
+        self.assert_service_reply(context, "сповіщення фонової задачі")
+
+    def test_messages_from_other_sessions_get_service_reply_instructions(self):
+        self.write(self.user("Перевір звіт.", "previous", 7200))
+        prompts = ('<cross-session-message from-name="report">Готово.</cross-session-message>',
+                   "<agent-message>Готово.</agent-message>",
+                   "Another Claude session sent a message: Готово.",
+                   "[Cross-session idle notice] Готово.")
+        for index, prompt in enumerate(prompts):
+            with self.subTest(prompt=prompt):
+                context = self.prompt("\n" + prompt, f"message-{index}")
+                self.assert_service_reply(context, "повідомлення з іншої сесії")
+
+    def test_service_notice_in_transcript_does_not_reset_the_pause(self):
+        self.write(self.user("Перевір звіт.", "previous", 3720),
+                   self.user("[Cross-session idle notice] Готово.", "service", 1))
+        self.assertIn("Людина мовчала 1 год 2 хв.", self.prompt("Що нового?", "current"))
+
+    def test_default_deadline_denies_bash_at_five_minutes_and_zero_disables_it(self):
+        self.prompt("Перевір звіт.", "current")
+        self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=299))
+        late = self.bash("pwd", elapsed=300)
+        self.assertEqual(late.get("permissionDecision"), "deny")
+        self.assertIn("5 хв", late["permissionDecisionReason"])
+        os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "0"
+        self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=301))
+
+    def test_worker_roles_keep_opt_in_deadline_and_get_no_summary(self):
+        self.write(self.user("Перевір звіт.", "previous", 7200))
+        for role in ("executor", "researcher"):
+            with self.subTest(role=role):
+                self.set_role(role, self.topic, session=self.SESSION)
+                os.environ.pop("CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN", None)
+                self.assertNotIn("Людина мовчала", self.prompt("Що нового?", "current"))
+                self.assertNotIn("permissionDecision", self.bash("pwd", elapsed=300))
+                os.environ["CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN"] = "1"
+                self.assertEqual(self.bash("pwd", elapsed=300).get("permissionDecision"), "deny")
 
 
 class SubagentTest(IsolatedTestCase):

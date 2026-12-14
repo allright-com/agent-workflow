@@ -9,7 +9,8 @@ from typing import Dict, Mapping, Optional
 
 DEFAULTS: Dict[str, object] = {
     "subagent_limit": 5,
-    "turn_time_limit_min": 0,
+    "turn_time_limit_min": 5,
+    "away_summary_min": 60,
     "save_pastes": False,
     "paste_min_chars": 3000,
     "compact_human_messages": 5,
@@ -23,6 +24,7 @@ DEFAULTS: Dict[str, object] = {
 BOUNDS = {
     "subagent_limit": (0, 100),
     "turn_time_limit_min": (0, 240),
+    "away_summary_min": (0, 525_600),
     "paste_min_chars": (200, 1_000_000),
     "compact_human_messages": (0, 20),
     "context_cap_chars": (500, 10_000),
@@ -63,6 +65,9 @@ def load(environ: Optional[Mapping[str, str]] = None, problems: Optional[list] =
     """Saved option values from the hook environment; an invalid value falls back to the default."""
     environ = os.environ if environ is None else environ
     values = {key: list(value) if isinstance(value, list) else value for key, value in DEFAULTS.items()}
+    # Workers may run long tasks without a human waiting for their first response.
+    if environ.get("AW_ROLE") in ("executor", "researcher"):
+        values["turn_time_limit_min"] = 0
     for key in DEFAULTS:
         raw = environ.get(ENV_PREFIX + key.upper())
         if raw is None:

@@ -3,8 +3,8 @@
 A turn started by the human gets the answer first. A completion notification of a background task that
 was launched in the human's turn, or in a turn that continued it, and that is `agent-workflow wait` or
 has `aw-followup:result` in its description, continues the human's request: the full result goes there.
-Any other notification is service work: a short note is enough. An optional time limit stops tools in
-the human's turn so the answer is not delayed by records; it is off unless turn_time_limit_min is set.
+The manager summarizes changes after a long human pause and gives a short reply to service turns.
+The time limit stops tools in human turns and is enabled by default for the manager.
 """
 from __future__ import annotations
 
@@ -25,6 +25,9 @@ KIND = "advisory"
 MARKER = "aw-followup:result"
 SLEEP_COMMAND = re.compile(r"^\s*sleep\s+\d+(?:\.\d+)?\s*$")
 SUMMARY_DESCRIPTION = re.compile(r'Background command "(.*)" (?:completed|failed|was stopped)', re.S)
+SESSION_MESSAGE_PREFIXES = ("<cross-session-message", "<agent-message",
+                            "Another Claude session sent a message", "[Cross-session idle notice]")
+CURRENT_PROMPT_WINDOW_SECONDS = 120
 KEEP_TURNS = 200
 
 
@@ -57,33 +60,102 @@ def save(ctx, state: dict) -> None:
     paths.atomic_write_json(state_file(ctx), state)
 
 
+def prompt_source(text: Optional[str]) -> Optional[str]:
+    if text and text.lstrip().startswith(SESSION_MESSAGE_PREFIXES):
+        return "session"
+    return transcript.prompt_source(text)
+
+
 def on_prompt(event: dict, ctx) -> Optional[dict]:
     prompt = event.get("prompt") if isinstance(event.get("prompt"), str) else ""
-    prompt_id = event.get("prompt_id") if isinstance(event.get("prompt_id"), str) else f"t{time.time():.3f}"
-    source = transcript.prompt_source(prompt)
+    prompt_id = event.get("prompt_id") if isinstance(event.get("prompt_id"), str) else None
+    now = time.time()
+    source = prompt_source(prompt)
     if source is None:
         return None
     state = load(ctx)
     context = None
     if source == "human":
         kind = "human"
+        parts = []
+        if ctx.role == "manager":
+            summary = away_summary(event, prompt, prompt_id, now, int(ctx.config["away_summary_min"]))
+            if summary:
+                parts.append(summary)
         limit = int(ctx.config.get("turn_time_limit_min") or 0)
         if limit:
-            context = (f"Ліміт часу на відповідь — {limit} хв від повідомлення людини: потім інструменти зупиняться, крім "
-                       "фонового очікування. Спершу відповідь; записи для себе — після неї.")
+            parts.append(f"Ліміт часу на відповідь — {limit} хв від повідомлення людини. Після цього інструменти "
+                         "зупиняться, крім фонового очікування. Спершу відповідь, записи для себе після неї.")
         if ctx.role == "manager":
-            reminder = ('Числа в рішенні людині — з проду або підписані "дев" / "локально"; "готово" для людей — '
-                        'лише з відповідним файлом звірки з живим, інакше для цього предмета прямо "на живому не звірено".')
-            context = (context + "\n" if context else "") + reminder
+            parts.append('Числа в рішенні людині — з проду або підписані "дев" / "локально"; "готово" для людей — '
+                         'лише з відповідним файлом звірки з живим, інакше для цього предмета прямо "на живому не звірено".')
+        context = " ".join(parts)
     elif source == "notification":
         kind, label = classify_notification(prompt, event.get("transcript_path") or "", state)
-        context = continuation_text(label) if kind == "result" else service_text(label)
+        if kind == "result":
+            context = continuation_text(label)
+        elif ctx.role == "manager":
+            task_name = f" «{label}»" if label else ""
+            context = manager_service_text("сповіщення фонової задачі" + task_name)
+        else:
+            context = service_text(label)
     else:
         kind = "service"
-    state["turns"][prompt_id] = {"kind": kind, "at": time.time()}
+        if source == "session" and ctx.role == "manager":
+            context = manager_service_text("повідомлення з іншої сесії")
+    prompt_id = prompt_id or f"t{now:.3f}"
+    state["turns"][prompt_id] = {"kind": kind, "at": now}
     state["current"] = prompt_id
     save(ctx, state)
     return {"context": context} if context else None
+
+
+def away_summary(event: dict, prompt: str, prompt_id: Optional[str], now: float, threshold: int) -> Optional[str]:
+    path = event.get("transcript_path")
+    if not threshold or not isinstance(path, str) or not path:
+        return None
+    previous = previous_human_time(path, prompt, prompt_id, now)
+    if previous is None or now - previous < threshold * 60:
+        return None
+    hours, minutes = divmod(int((now - previous) // 60), 60)
+    duration = f"{hours} год {minutes} хв" if hours else f"{minutes} хв"
+    return (f"Людина мовчала {duration}. Почни з короткого підсумку до пʼяти рядків. Скажи, що змінилося за перерву "
+            'і чи чекає щось від неї. Якщо дій не потрібно, досить слова "нічого". Потім відповідай на її повідомлення.')
+
+
+def previous_human_time(path: str, prompt: str, prompt_id: Optional[str], now: float) -> Optional[float]:
+    newest = True
+    for record in reversed(transcript.records(path)):
+        payload = record
+        if record.get("type") == "attachment":
+            payload = record.get("attachment")
+            if not isinstance(payload, dict) or payload.get("commandMode") != "prompt" or payload.get("isMeta"):
+                continue
+        elif not isinstance(record.get("message"), dict):
+            continue
+        origin = payload.get("origin")
+        if (isinstance(origin, dict) and origin.get("kind") not in (None, "human")
+                or record.get("promptSource") == "system"):
+            continue
+        text = transcript.prompt_text(record)
+        if text is None or prompt_source(text) != "human":
+            continue
+        logged_id = record.get("promptId") or payload.get("promptId")
+        if prompt_id and logged_id == prompt_id:
+            newest = False
+            continue
+        at = transcript.timestamp(payload)
+        if at is None and payload is not record:
+            at = transcript.timestamp(record)
+        if at is None or at > now:
+            continue
+        # When IDs are unavailable, only skip the newest recent match.
+        if newest and not (prompt_id and logged_id) and text.strip() == prompt.strip() \
+                and now - at < CURRENT_PROMPT_WINDOW_SECONDS:
+            newest = False
+            continue
+        return at
+    return None
 
 
 def classify_notification(prompt: str, transcript_path: str, state: dict):
@@ -124,6 +196,12 @@ def continuation_text(label: str) -> str:
 def service_text(label: str) -> str:
     return (f"Службове сповіщення: фонова задача «{label}» завершилась, а людина цього ходу не починала. "
             "Відповідай коротко — що сталося, одним-двома реченнями; повний звіт — лише якщо людині треба щось вирішити.")
+
+
+def manager_service_text(source: str) -> str:
+    return (f"Службове повідомлення. Цей хід почало {source}. Якщо від людини нічого не треба, закінчи хід одним рядком "
+            "про те, що сталося, а подробиці запиши у файл стану. Якщо потрібна дія людини, почни з «Чекає від тебе:» "
+            "і коротко скажи, що саме.")
 
 
 def time_limit(event: dict, ctx) -> Optional[dict]:
