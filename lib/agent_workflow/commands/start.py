@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from agent_workflow import config, launch, paths
+from agent_workflow.records import task_review_check
 
 NAME = "start"
 PASS_THROUGH = True
@@ -70,6 +71,9 @@ def resolve_task(role: str, task: Optional[str], topic: Path,
         return fail(EXIT_USAGE, f"доручення {task} немає ({task_paths.brief}). Перевір ID: agent-workflow task list; "
                                 "нове доручення — agent-workflow task new \"<назва>\" (отримає наступний вільний "
                                 "номер).", command), None
+    review = task_review_check(topic, task)
+    if review["code"]:
+        return fail(EXIT_FAILED, review["message"], command), None
     return None, task_paths
 
 

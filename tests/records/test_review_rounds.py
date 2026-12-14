@@ -6,6 +6,7 @@ import subprocess
 import sys
 
 from tests.plugin.helpers import IsolatedTestCase, ROOT
+from tests.plugin.test_commands import FakeClaude, call
 from tests.records.support import fill_brief
 
 from agent_workflow import records
@@ -135,3 +136,25 @@ class ReviewRoundsTest(IsolatedTestCase):
         self.assertEqual(fourth.read_bytes(), before)
         fourth.write_bytes(before + "\nСлово людини: «Змінюємо спосіб» (14.02 10:15)\n".encode())
         self.assertEqual(check(self.topic, "report-4")["code"], 0)
+
+    def test_launch_requires_human_word_for_fourth_fix(self):
+        claude = FakeClaude(self.tmp / "fakebin")
+        self.addCleanup(claude.restore)
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        fourth = self.brief(4, "sample")
+        before = fourth.read_bytes()
+        for launcher in ("spawn", "start"):
+            with self.subTest(launcher=launcher):
+                args = [launcher, "executor", "--task", "report-4", "--dry-run"]
+                code, out, err = call(args, cwd=self.topic)
+                self.assertEqual(code, 1, err)
+                self.assertEqual(out, "")
+                self.assertIn("Слово людини:", err)
+        self.assertEqual(fourth.read_bytes(), before)
+        fourth.write_bytes(before + "\nСлово людини: «Змінюємо спосіб» (14.02 10:15)\n".encode())
+        for launcher in ("spawn", "start"):
+            with self.subTest(launcher=launcher):
+                code, out, err = call([launcher, "executor", "--task", "report-4", "--dry-run"], cwd=self.topic)
+                self.assertEqual(code, 0, err)
+                self.assertEqual(json.loads(out)["command"][0], str(claude.path))
