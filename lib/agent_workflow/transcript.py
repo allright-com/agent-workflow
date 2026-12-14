@@ -9,7 +9,10 @@ from datetime import datetime
 from typing import Dict, Iterator, List, Optional, Tuple
 
 TAIL_LIMIT = 64 << 20
-NOTIFICATION = re.compile(r"<task-notification>(.*?)</task-notification>", re.S)
+NOTIFICATION = re.compile(
+    r"""<task-notification(?:\s(?:[^<>"']|"[^"]*"|'[^']*')*)?(?<!/)>(.*?)</task-notification>""",
+    re.S,
+)
 OTHER_SOURCES = ("<task-notification", "<cross-session-message", "<agent-message", "<local-command-")
 
 

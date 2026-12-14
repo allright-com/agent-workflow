@@ -85,6 +85,25 @@ class TranscriptTest(IsolatedTestCase):
         entries.append(notification("b1", "toolu_1", NOTE_PROMPT))
         self.assertEqual(transcript.pending_background_tasks(self.write(entries)), [])
 
+    def test_pending_task_closes_when_notification_has_attributes(self):
+        entries = [launch("toolu_1", "sleep 1", "service"), result("toolu_1", "b1", HUMAN_PROMPT)]
+        note = notification("b1", "toolu_1", NOTE_PROMPT)
+        body = note["message"]["content"]
+        ordinary = transcript.notified_tasks(entries + [note])
+        self.assertEqual(ordinary["b1"]["status"], "completed")
+        for tag in ('<task-notification source="queue">',
+                    """<task-notification\n source='task>queue' status="ready">"""):
+            with self.subTest(tag=tag):
+                attributed = body.replace("<task-notification>", tag)
+                records = entries + [user_prompt(attributed, NOTE_PROMPT)]
+                self.assertEqual(transcript.notified_tasks(records), ordinary)
+                self.assertEqual(transcript.pending_background_tasks(self.write(records)), [])
+
+        for tag in ("<task-notification-extra>", '<task-notification source="queue"/>'):
+            with self.subTest(tag=tag):
+                empty = body.replace("<task-notification>", tag)
+                self.assertEqual(transcript.notification_blocks(empty), [])
+
     def test_wakeup_tasks_keep_distinct_and_missing_ids_with_identical_text(self):
         entries = [launch("first", "sleep 1", "same"), result("first", "one", "human"),
                    launch("second", "sleep 1", "same"), result("second", "ONE", "human")]
