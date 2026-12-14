@@ -20,6 +20,10 @@ DEFAULTS: Dict[str, object] = {
     "researcher_model": "sonnet",
     "manager_model": "",
     "autocompact_window": 0,
+    "mcp_allow": [],
+    "mcp_deny": [],
+    "allow_co_authored_by": False,
+    "commit_author": "",
 }
 BOUNDS = {
     "subagent_limit": (0, 100),
@@ -39,9 +43,13 @@ def _parse(key: str, raw: str) -> object:
     default = DEFAULTS[key]
     if isinstance(default, list):
         # Claude Code exports multiple string options with JavaScript String(array).
-        values = [value.strip().lower() for value in raw.split(",")] if raw.strip() else []
-        if any(not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", value) for value in values):
-            raise ValueError(raw)
+        values = [value.strip() for value in raw.split(",")] if raw.strip() else []
+        if key == "own_repos":
+            values = [value.lower() for value in values]
+            if any(not re.fullmatch(r"[a-z0-9_.-]+/[a-z0-9_.-]+", value) for value in values):
+                raise ValueError(raw)
+        else:
+            values = [value for value in values if value]
         return list(dict.fromkeys(values))
     if isinstance(default, bool):
         lowered = raw.strip().lower()

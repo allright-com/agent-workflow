@@ -1,10 +1,11 @@
-"""Require consent for GitHub text forms recognized by the reference outgoing hook.
+"""Check Git attribution and require consent for recognized GitHub text forms.
 
 Other clients, publication commands and generated commands pass through. An
 unknown scope cannot exempt recognized text. This is not process or network isolation.
 """
 from __future__ import annotations
 
+import getopt
 import json
 import os
 import re
@@ -12,6 +13,9 @@ import shlex
 import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from agent_workflow.hooks import shell
+from agent_workflow.hooks.handlers.write_scope import GIT_READS
 
 EVENTS = ("PreToolUse",)
 ORDER = 10
@@ -33,8 +37,12 @@ def handle(event: dict, ctx) -> Optional[dict]:
     command = (event.get("tool_input") or {}).get("command")
     if not isinstance(command, str) or not command.strip():
         return None
+    cwd = Path(event.get("cwd") or os.getcwd())
+    refusal = attribution_refusal(command, cwd, ctx.config)
+    if refusal:
+        return {"decision": "deny", "reason": refusal}
     try:
-        found = find(command, Path(event.get("cwd") or "."), ctx.config.get("own_repos", []))
+        found = find(command, cwd, ctx.config.get("own_repos", []))
     except UnshownBody as error:
         return consent_refusal(str(error))
     if not found:
@@ -53,6 +61,231 @@ def handle(event: dict, ctx) -> Optional[dict]:
     if len(text) > QUESTION_LIMIT:
         return consent_refusal("Питання з повною командою й усіма текстами перевищує 20 000 знаків.")
     return {"decision": "ask", "reason": text}
+
+
+CO_AUTHOR = re.compile(r"^[ \t]*co-authored-by[ \t]*:", re.I | re.M)
+CO_AUTHOR_TRAILER = re.compile(r"^[ \t]*co-authored-by[ \t]*[:=]", re.I)
+IDENTITY = re.compile(r"([^<>\r\n]+) <([^<>\s]+)>")
+GIT_GLOBAL_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--super-prefix"}
+COMMIT_SHORT_VALUES = dict(m="--message", F="--file", C="--reuse-message", c="--reedit-message",
+                           t="--template", U="--unified")
+COMMIT_FILE_OPTIONS = {"--file", "--template"}
+COMMIT_REUSE_OPTIONS = {"--reuse-message", "--reedit-message"}
+COMMIT_VALUE_OPTIONS = COMMIT_FILE_OPTIONS | COMMIT_REUSE_OPTIONS | {
+    "--message", "--trailer", "--author", "--date", "--cleanup", "--fixup", "--squash",
+    "--unified", "--inter-hunk-context", "--pathspec-from-file",
+}
+PUSH_FLAGS = ("all atomic branches delete dry-run follow-tags force force-if-includes force-with-lease "
+              "ipv4 ipv6 mirror porcelain progress prune quiet set-upstream signed tags thin verbose verify").split()
+PUSH_VALUE_OPTIONS = ["repo=", "exec=", "receive-pack=", "push-option=", "recurse-submodules="]
+PUSH_CONFIG_PATTERN = (r"^(branch\..*\.(remote|pushremote)|remote\.(pushdefault|.*\.(push|mirror))|"
+                       r"push\.(default|recursesubmodules)|submodule\.recurse|remotes\..*)$")
+PUSH_UNKNOWN = ("Не вдалося визначити, які коміти надішле `git push`, і звірити `commit_author`. "
+                "Запусти пуш окремим викликом Bash із явним джерелом, наприклад `git push origin HEAD`.")
+
+
+def git_command(args, cwd):
+    """Keep Git's global options and track the directory that resolves message files."""
+    index = 0
+    while index < len(args) and args[index].startswith("-"):
+        flag = args[index]
+        if flag in GIT_GLOBAL_VALUES and index + 1 < len(args):
+            value = args[index + 1]
+            if flag == "-C" and value:
+                value = os.path.expanduser(value)
+                args[index + 1] = value
+                cwd = cwd / value
+            index += 2
+        else:
+            index += 1
+    verb = args[index] if index < len(args) else ""
+    return args[:index], verb, args[index + 1:], cwd
+
+
+def commit_message_options(args):
+    pending = iter(args)
+    for arg in pending:
+        if arg == "--":
+            return
+        if arg.startswith("--"):
+            flag, equals, value = arg.partition("=")
+            if flag in COMMIT_VALUE_OPTIONS:
+                yield flag, value if equals else next(pending, "")
+        elif arg.startswith("-"):
+            for position, short in enumerate(arg[1:], 2):
+                if short in "Su":
+                    break  # Optional short arguments consume the rest of the word.
+                if short in COMMIT_SHORT_VALUES:
+                    yield COMMIT_SHORT_VALUES[short], arg[position:] or next(pending, "")
+                    break
+
+
+def git_read(simple, prefix, args, empty_ok=False):
+    environment = dict(os.environ)
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_NAMESPACE", "GIT_CONFIG_COUNT",
+                "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+                "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM"):
+        if key in simple.variables:
+            environment[key] = simple.variables[key]
+    for key, value in simple.variables.items():
+        if key.startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")):
+            environment[key] = value
+    environment.update(GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0")
+    result = subprocess.run(["git", *prefix, "--no-pager", *args], cwd=simple.cwd,
+                            env=environment, stdin=subprocess.DEVNULL, capture_output=True,
+                            encoding="utf-8", timeout=3)
+    if result.returncode and not (empty_ok and result.returncode == 1 and not result.stderr):
+        raise ValueError("Git could not resolve the local repository or revisions")
+    return result.stdout
+
+
+def commit_has_co_author(simple, prefix, args, cwd):
+    has_message = False
+    show_message = ["show", "-s", "--no-show-signature", "--no-notes", "--encoding=UTF-8", "--format=%B"]
+    for flag, value in commit_message_options(args):
+        if flag == "--trailer" and (CO_AUTHOR_TRAILER.match(value) or CO_AUTHOR.search(value)):
+            return True
+        if flag in COMMIT_FILE_OPTIONS:
+            path = cwd / value
+            if value in {"", "-"} or not path.is_file():
+                raise ValueError("Commit message file is unavailable")
+            value = path.read_bytes().decode("utf-8", errors="replace")
+        elif flag in COMMIT_REUSE_OPTIONS:
+            value = git_read(simple, prefix, [*show_message, "--end-of-options", value, "--"])
+        elif flag != "--message":
+            continue
+        has_message = True
+        if CO_AUTHOR.search(value):
+            return True
+    if not has_message and "--amend" in args and "--no-edit" in args:
+        return bool(CO_AUTHOR.search(git_read(simple, prefix, [*show_message, "HEAD", "--"])))
+    return False
+
+
+def push_revisions(simple, prefix, args):
+    # Neither a dry run nor a remote query is needed to inspect the local source refs.
+    if args in (["-h"], ["--help"]):
+        return []
+    args = [arg.split("=", 1)[0] if arg.startswith(("--signed=", "--force-with-lease=")) else arg for arg in args]
+    options, operands = getopt.gnu_getopt(args, "46dfnqo:uv", [
+        *PUSH_FLAGS, *PUSH_VALUE_OPTIONS, "no-recurse-submodules", *["no-" + flag for flag in PUSH_FLAGS],
+    ])
+    flags = {}
+    for flag, value in options:
+        name = {"-d": "delete", "--branches": "all", "--no-branches": "no-all"}.get(flag, flag.lstrip("-"))
+        if name.startswith("no-"):
+            flags[name[3:]] = False
+        else:
+            flags[name] = value or True
+    if flags.get("delete"):
+        return []
+    if any("$" in option or "`" in option for option in prefix):
+        raise ValueError("Unresolved Git options")
+
+    config = {}
+    raw_config = git_read(simple, prefix, ["config", "--null", "--get-regexp", PUSH_CONFIG_PATTERN], empty_ok=True)
+    for entry in raw_config.split("\0")[:-1]:
+        key, separator, value = entry.partition("\n")
+        config.setdefault(key, []).append(value if separator else "true")
+
+    def get(key, default=""):
+        return config.get(key, [default])[-1]
+
+    remote = operands[0] if operands else flags.get("repo")
+    specs = operands[1:]
+    if not remote:
+        head = git_read(simple, prefix, ["symbolic-ref", "--quiet", "HEAD"], empty_ok=True)
+        branch = head.rstrip("\n").removeprefix("refs/heads/")
+        remote = get(f"branch.{branch}.pushremote") or get("remote.pushdefault") or get(f"branch.{branch}.remote")
+        if not remote:
+            remotes = git_read(simple, prefix, ["remote"]).splitlines()
+            remote = remotes[0] if len(remotes) == 1 else "origin"
+    if "$" in remote or "`" in remote:
+        raise ValueError("Unresolved remote")
+    mirror = get(f"remote.{remote}.mirror", "false").lower()
+    recurse = flags.get("recurse-submodules", get("push.recursesubmodules") or (
+        "on-demand" if get("submodule.recurse").lower() in {"true", "yes", "on", "1"} else "no"))
+    if (flags.get("mirror") or mirror not in {"false", "no", "off", "0", ""}
+            or recurse not in (False, "no", "check") or f"remotes.{remote.lower()}" in config):
+        raise ValueError("Push sources are not local to the selected repository")
+
+    sources = [flag for key, flag in (("all", "--branches"), ("tags", "--tags")) if flags.get(key)]
+    if not specs and not sources:
+        specs = config.get(f"remote.{remote}.push", [])
+        if not specs:
+            if get("push.default", "simple") in {"simple", "current", "upstream", "tracking"}:
+                specs = ["HEAD"]
+            else:
+                raise ValueError("Push does not select a single default branch")
+    for spec in specs:
+        if spec in {":", "+:"} or spec.startswith("^"):
+            raise ValueError("Push selects a set of matching branches")
+        source = spec.lstrip("+").partition(":")[0]
+        if source:
+            if source.startswith("-") or ".." in source or re.search(r"[$`*?\[\s]", source):
+                raise ValueError("Unresolved push source")
+            sources.append(source)
+    return sources
+
+
+def push_author_refusal(simple, prefix, args, expected):
+    identity = IDENTITY.fullmatch(expected)
+    if not identity:
+        return "Не вдалося звірити автора й комітера. Людина задає `commit_author` у форматі `Імʼя <пошта>`."
+    sources = push_revisions(simple, prefix, args)
+    if not sources:
+        return None
+    rows = git_read(simple, prefix, ["log", "-z", "--no-show-signature", "--no-notes", "--encoding=UTF-8",
+                                    "--format=%H%x00%an <%ae>%x00%cn <%ce>", *sources, "--not", "--remotes", "--"])
+    fields = rows.rstrip("\0").split("\0") if rows else []
+    if len(fields) % 3:
+        raise ValueError("Unexpected Git log record")
+    for sha, author, committer in zip(fields[::3], fields[1::3], fields[2::3]):
+        if author != expected or committer != expected:
+            name, email = map(shlex.quote, identity.groups())
+            amend = (f"GIT_COMMITTER_NAME={name} GIT_COMMITTER_EMAIL={email} "
+                     f"git commit --amend --no-edit --author={shlex.quote(expected)}")
+            return (f"Пуш відхилено. Автор або комітер коміту `{sha[:12]}` не збігається з `commit_author`. "
+                    f"Для останнього коміту гілки в теці репозиторію: `{amend}`. "
+                    "Для давнішого коміту виправ атрибуцію в історії гілки. "
+                    "`--amend -m` замінює повідомлення й стирає трейлер. Збережи `Assisted-by`.")
+    return None
+
+
+def attribution_refusal(command, cwd, config):
+    expected = config["commit_author"]
+    check_message = not config["allow_co_authored_by"]
+    if not (expected or check_message):
+        return None
+    try:
+        commands = shell.commands(command, cwd)
+    except ValueError:
+        return None  # Commands with invalid quoting cannot run as written.
+    changed_repository = False
+    for simple in commands:
+        if simple.program != "git":
+            continue
+        prefix, verb, args, message_cwd = git_command(simple.args, simple.cwd)
+        if verb == "commit" and check_message:
+            try:
+                if commit_has_co_author(simple, prefix, args, message_cwd):
+                    return ("Коміт із `Co-Authored-By` відхилено. Прибери цей трейлер. "
+                            "Людина може дозволити його параметром `allow_co_authored_by`.")
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return ("Не вдалося прочитати повідомлення й перевірити `Co-Authored-By`. "
+                        "Передай його через `-m` або `-F` із читаним файлом.")
+        if verb == "push" and expected:
+            if changed_repository:
+                return PUSH_UNKNOWN
+            try:
+                refusal = push_author_refusal(simple, prefix, args, expected)
+            except (getopt.GetoptError, OSError, ValueError, subprocess.SubprocessError):
+                return PUSH_UNKNOWN
+            if refusal:
+                return refusal
+        if verb and verb not in GIT_READS and verb not in {"add", "push"}:
+            changed_repository = True
+    return None
 
 
 def consent_refusal(reason: str) -> dict:

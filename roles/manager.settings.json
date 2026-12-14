@@ -7,5 +7,10 @@
       "Bash(agent-workflow *)",
       "Bash(aw *)"
     ]
+  },
+  "attribution": {
+    "commit": "Assisted-by: Claude Code",
+    "pr": "",
+    "sessionUrl": false
   }
 }

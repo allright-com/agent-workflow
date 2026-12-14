@@ -91,6 +91,32 @@
       "min": 0,
       "max": 1000000,
       "default": 0
+    },
+    "mcp_allow": {
+      "type": "string",
+      "multiple": true,
+      "title": "Дозволені дії MCP",
+      "description": "Шаблони повних назв інструментів MCP. Збіг дозволяє дію всім ролям, коли її немає в mcp_deny. Типово список порожній.",
+      "default": []
+    },
+    "mcp_deny": {
+      "type": "string",
+      "multiple": true,
+      "title": "Заборонені дії MCP",
+      "description": "Шаблони повних назв інструментів MCP. Збіг забороняє дію всім ролям і має перевагу над mcp_allow. Типово список порожній.",
+      "default": []
+    },
+    "allow_co_authored_by": {
+      "type": "boolean",
+      "title": "Дозволяти Co-Authored-By",
+      "description": "Дозволити трейлер Co-Authored-By у повідомленнях комітів ролей. Типово вимкнено.",
+      "default": false
+    },
+    "commit_author": {
+      "type": "string",
+      "title": "Автор і комітер",
+      "description": "Імʼя <пошта> автора й комітера комітів, яких ще немає у віддалених гілках. Порожнє значення вимикає перевірку перед git push.",
+      "default": ""
     }
   }
 }

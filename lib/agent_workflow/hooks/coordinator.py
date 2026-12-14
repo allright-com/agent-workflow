@@ -2,7 +2,7 @@
 
 Each module in `agent_workflow/hooks/handlers/` declares EVENTS, ORDER, KIND and handle(event, ctx).
 The coordinator calls the modules registered for the event, merges their answers and prints the
-only stdout Claude Code receives. Merge rules: on PreToolUse `deny` beats `ask`; on Stop only the
+only stdout Claude Code receives. Merge rules: on PreToolUse `deny` beats `ask`, which beats `allow`; on Stop only the
 first `block` by ORDER counts and only while `stop_hook_active` is false; contexts are joined by
 ORDER under one shared cap.
 """
@@ -137,8 +137,8 @@ def _closed_decision(event_name: str) -> str:
     return "deny" if event_name == "PreToolUse" else "block"
 
 
-GUARD_NAMES = {"write_scope": "межа запису", "outbound": "текст на GitHub", "subagents": "ліміт підагентів",
-               "coordinator": "обробник подій"}
+GUARD_NAMES = {"write_scope": "межа запису", "outbound": "текст на GitHub і атрибуція", "subagents": "ліміт підагентів",
+               "coordinator": "обробник подій", "connectors": "межа дій MCP"}
 
 
 def broken_text(name: str, error: str) -> str:
@@ -180,6 +180,8 @@ def merge(event_name: str, event: dict, results: Sequence[Tuple[object, dict]], 
             output.update(permissionDecision="deny", permissionDecisionReason="\n\n".join(r for r in denies if r))
         elif asks:
             output.update(permissionDecision="ask", permissionDecisionReason="\n\n".join(r for r in asks if r))
+        elif any(answer.get("decision") == "allow" for _, answer in results):
+            output["permissionDecision"] = "allow"
         if context:
             output["additionalContext"] = context
         return {"hookSpecificOutput": output} if len(output) > 1 else None
