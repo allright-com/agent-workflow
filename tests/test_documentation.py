@@ -150,7 +150,8 @@ class DocumentationTest(unittest.TestCase):
         for fragment in ("agent-workflow-kit@agent-workflow", "`verify-result`", "`work-journal`", "свої зміни"):
             self.assertIn(fragment, upgrade)
         for fragment in ("agent-workflow doctor", "нову сесію зі збереженого стану", "`0`", "MCP",
-                         "`commit_author`", "`opus`", "`sonnet`"):
+                         "`commit_author`", "`opus`", "`sonnet`", "`mcp_allow`", "шаблони з `*`",
+                         "лише точні повні назви", "`mcp__<сервер>__<дія>`"):
             self.assertIn(fragment, " ".join(restart.split()))
         self.assertIn("(docs/install.md#перехід-з-030)", read("README.md"))
 

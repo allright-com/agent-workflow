@@ -28,7 +28,8 @@ UNKNOWN = "unknown"
 BUSY = (STARTING, WORKING, BACKGROUND)
 
 TOOL_EVENTS = ("PreToolUse", "PostToolUse", "PostToolUseFailure")
-EVENTS = ("SessionStart", "UserPromptSubmit", "Notification", "Interrupt", "Stop", "StopFailure", "SessionEnd") + TOOL_EVENTS
+EVENTS = ("SessionStart", "UserPromptSubmit", "Notification", "Interrupt", "Stop", "StopFailure",
+          "SubagentStop", "SessionEnd") + TOOL_EVENTS
 INTERRUPT_REASONS = ("stop", "permission_denied")
 DIALOGS = ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog")
 IDLE = "idle_prompt"

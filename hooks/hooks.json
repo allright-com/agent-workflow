@@ -28,6 +28,9 @@
     "StopFailure": [
       {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "StopFailure"], "timeout": 10}]}
     ],
+    "SubagentStop": [
+      {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "SubagentStop"], "timeout": 10}]}
+    ],
     "PreCompact": [
       {"hooks": [{"type": "command", "command": "python3", "args": ["-I", "${CLAUDE_PLUGIN_ROOT}/lib/agent_workflow/hooks/coordinator.py", "PreCompact"], "timeout": 10}]}
     ],

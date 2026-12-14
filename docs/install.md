@@ -212,7 +212,9 @@ Checking for updates for plugin "agent-workflow@agent-workflow"…
 3. Перезапусти Claude. Для повного плагіна виконай `agent-workflow doctor` і звір [ліміт менеджера](plugin.md#спершу-відповідь-userpromptsubmit-pretooluse)
    (типово 5 хвилин, `0` вимикає), [дозволи MCP](plugin.md#дії-конекторів-pretooluse-mcp),
    [`commit_author`](plugin.md#атрибуція-комітів-pretooluse-bash) і [моделі `spawn`](plugin.md#spawn)
-   (`opus` для виконавця, `sonnet` для дослідника). Почни нову сесію зі збереженого стану.
+   (`opus` для виконавця, `sonnet` для дослідника). У `mcp_allow` тепер діють лише точні повні назви.
+   Заміни шаблони з `*` та інші шаблони окремими значеннями у форматі `mcp__<сервер>__<дія>` для кожної
+   перевіреної дії. Почни нову сесію зі збереженого стану.
 
 ## Відкат
 
