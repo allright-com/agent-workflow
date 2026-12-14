@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import re
 from datetime import datetime
-from typing import List, Optional, Tuple
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
 
 from agent_workflow import transcript
 
 Word = Tuple[datetime, str]
-SafeWord = Tuple[datetime, str, int]
+SafeWord = Tuple[datetime, str, int, Optional[Path]]
 HEAD_LIMIT = 500
 HEADER = "Останні слова людини — бере машина з журналу сесії, не з підсумку (найсвіжіше внизу):"
 SECRET_PATTERNS = (
@@ -81,18 +82,25 @@ def recent_words(path: object, count: int) -> List[Word]:
 
 def render_words(words: List[SafeWord], head: int) -> str:
     lines = [HEADER]
-    for when, text, length in words:
-        marker = (f" [усього {length} знаків — у журналі сесії, {when:%d.%m %H:%M:%S}]"
-                  if len(text) > head else "")
-        lines.append(f"— {when:%d.%m %H:%M}: «{text[:head]}»{marker}")
+    for when, text, length, saved in words:
+        prefix = f"— {when:%d.%m %H:%M}: «{text[:head]}»" if head else ""
+        if len(text) > head:
+            source = f"у журналі сесії, {when:%d.%m %H:%M:%S}"
+            if saved is not None:
+                source += f", збережена вставка `{saved}`"
+            marker = f"[усього {length} знаків — {source}]"
+            lines.append(f"{prefix} {marker}" if prefix else f"— {marker}")
+        else:
+            lines.append(prefix)
     return "\n".join(lines)
 
 
-def fit_words(words: List[Word], budget: int) -> str:
-    safe = [(when, redact_secrets(text), len(text)) for when, text in words]
+def fit_words(words: List[Word], budget: int, saved: Optional[Dict[str, Path]] = None) -> str:
+    saved = saved or {}
+    safe = [(when, redact_secrets(text), len(text), saved.get(text)) for when, text in words]
     while safe:
         # Length can drop when a short message no longer needs its truncation marker.
-        for head in range(HEAD_LIMIT, 0, -1):
+        for head in range(HEAD_LIMIT, -1, -1):
             block = render_words(safe, head)
             if len(block) <= budget:
                 return block
@@ -100,14 +108,24 @@ def fit_words(words: List[Word], budget: int) -> str:
     return ""
 
 
-def recovery_with_words(recovery: str, words: List[Word], budget: int) -> str:
+def clip_recovery(recovery: str, room: int) -> str:
+    if len(recovery) <= room:
+        return recovery
+    marker = "… [скорочено за лімітом контексту]"
+    if room <= len(marker):
+        return ""
+    return recovery[:room - len(marker) - 1].rstrip() + " " + marker
+
+
+def recovery_with_words(recovery: str, words: List[Word], budget: int,
+                        saved: Optional[Dict[str, Path]] = None) -> str:
     # Reserve half for disk state; short messages leave their unused space to the state.
     reserve = min(len(recovery), budget // 2)
-    block = fit_words(words, budget - reserve - 2)
+    block = fit_words(words, budget - reserve - 2, saved)
     if not block:
-        return recovery
+        block = fit_words(words, budget, saved)
+    if not block:
+        return clip_recovery(recovery, budget)
     room = budget - len(block) - 2
-    if len(recovery) > room:
-        marker = " … [скорочено за лімітом контексту]"
-        recovery = recovery[:max(0, room - len(marker))] + marker if room >= len(marker) else ""
+    recovery = clip_recovery(recovery, room)
     return recovery + "\n\n" + block if recovery else block

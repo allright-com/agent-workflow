@@ -1,0 +1,265 @@
+import io
+import json
+import os
+import shlex
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from unittest import mock
+
+from tests.plugin.helpers import IsolatedTestCase
+
+from agent_workflow.hooks import coordinator
+
+
+TASK = "report-1"
+SESSION = "11111111-1111-4111-8111-111111111111"
+BOUNDARY = {"type": "system", "subtype": "compact_boundary", "compactMetadata": {"trigger": "auto"}}
+CARD = "Перша дія після стиснення — прочитай цілком своє доручення"
+DENIAL = "Після стиснення перша дія — прочитай цілком своє доручення"
+STAMP = "2026-01-15T18:19:20Z"
+
+
+class CompactionCase(IsolatedTestCase):
+    def setUp(self):
+        super().setUp()
+        self.topic = self.make_topic(name="sample topic", task=TASK)
+        self.brief = self.topic / "records" / TASK / "brief.md"
+        self.log = self.tmp / "session.jsonl"
+        self.log.touch()
+
+    def append(self, *records):
+        with self.log.open("a", encoding="utf-8") as stream:
+            for record in records:
+                stream.write(json.dumps(record) + "\n")
+
+    def run_hook(self, name, **fields):
+        event = dict({"hook_event_name": name, "session_id": SESSION, "transcript_path": str(self.log),
+                      "cwd": str(self.topic)}, **fields)
+        out = io.StringIO()
+        self.assertEqual(coordinator.main(["coordinator.py", name], stdin=io.StringIO(json.dumps(event)), stdout=out), 0)
+        return json.loads(out.getvalue())["hookSpecificOutput"] if out.getvalue() else {}
+
+    def compact(self, **fields):
+        return self.run_hook("SessionStart", **dict({"source": "compact"}, **fields)).get("additionalContext", "")
+
+
+class RereadTest(CompactionCase):
+    def setUp(self):
+        super().setUp()
+        self.work = self.topic / "work" / TASK
+        self.work.mkdir(parents=True)
+        self.set_role("executor", self.topic, TASK, session=SESSION)
+        self.append(BOUNDARY)
+
+    def arm(self, **fields):
+        self.assertTrue(self.compact(**fields).startswith(CARD))
+        markers = list((self.tmp / "state" / "brief-reread").glob("*.json"))
+        self.assertEqual(len(markers), 1)
+        return markers[0]
+
+    def pre(self, name="Bash", fields=None, **event):
+        return self.run_hook("PreToolUse", tool_name=name,
+                             tool_input=fields if fields is not None else {"command": "pwd"}, **event)
+
+    def denied(self, name="Bash", fields=None, **event):
+        result = self.pre(name, fields, **event)
+        self.assertEqual(result.get("permissionDecision"), "deny", result)
+        self.assertIn(f"{DENIAL} `{self.brief}`", result["permissionDecisionReason"])
+
+    def use(self, name, call_id, fields, **record):
+        return dict({"type": "assistant", "cwd": str(self.topic), "message": {"content": [
+            {"type": "tool_use", "id": call_id, "name": name, "input": fields},
+        ]}}, **record)
+
+    def result(self, call_id, **fields):
+        return {"type": "user", "message": {"content": [
+            {"type": "tool_result", "tool_use_id": call_id, "content": "assignment", **fields},
+        ]}}
+
+    def test_card_first_and_mutating_tools_wait_in_both_task_roles(self):
+        for role in ("executor", "researcher"):
+            with self.subTest(role=role):
+                self.set_role(role, self.topic, TASK, session=SESSION)
+                self.assertNotIn(CARD, self.compact(source="startup"))
+                self.assertEqual(self.pre(), {})
+                self.arm(agent_type="task-reader")
+                for name in ("Read", "Grep", "Glob", "WebSearch"):
+                    self.assertEqual(self.pre(name, {}), {})
+                self.denied("Bash", {"command": "pwd"})
+                self.denied("Edit", {"file_path": str(self.work / "output.md")})
+                self.denied("Write", {"file_path": str(self.work / "output.md")})
+                self.denied("NotebookEdit", {"notebook_path": str(self.work / "output.ipynb")})
+                self.denied("mcp__sample__get", {})
+                self.assertEqual(self.pre(), {})
+
+    def test_latest_boundary_and_successful_unbounded_read(self):
+        target = {"file_path": str(self.brief)}
+        self.append(self.use("Read", "previous", target), self.result("previous"), BOUNDARY)
+        marker = self.arm()
+        self.denied()
+        for label, fields in (("offset", dict(target, offset=0)), ("limit", dict(target, limit=9999)),
+                              ("sidechain", target), ("wrong", {"file_path": str(self.topic / "topic.md")})):
+            self.append(self.use("Read", label, fields, isSidechain=label == "sidechain"), self.result(label))
+        self.denied()
+        self.append(self.use("Read", "failed", target), self.result("failed", is_error=True))
+        self.denied()
+        self.append(self.use("Read", "current", target))
+        self.denied()
+        self.append(self.result("current"))
+        self.assertEqual(self.pre(), {})
+        self.assertFalse(marker.exists())
+
+    def test_standalone_cat_can_read_but_other_shell_commands_keep_waiting(self):
+        marker = self.arm()
+        command = f"cat -- {shlex.quote(str(self.brief))}"
+        self.denied(fields={"command": command + " | head -1"})
+        self.denied(fields={"command": command + " && pwd"})
+        self.denied(fields={"command": f"cat {self.brief.name}"})
+        self.assertEqual(self.pre(fields={"command": command}), {})
+        self.append(self.use("Bash", "cat", {"command": command}))
+        self.denied()
+        self.append(self.result("cat"))
+        self.assertEqual(self.pre("mcp__sample__get", {}), {})
+        self.assertFalse(marker.exists())
+
+    def test_subagent_can_share_the_parent_session_id_without_the_card_or_denial(self):
+        self.arm()
+        subagent = {"agent_id": "agent-01", "agent_type": "task-reader"}
+        self.assertNotIn(CARD, self.compact(**subagent))
+        self.assertEqual(self.pre(**subagent), {})
+        self.denied()
+        other_session = "22222222-2222-4222-8222-222222222222"
+        self.assertNotIn(CARD, self.compact(session_id=other_session, **subagent))
+        self.assertEqual(len(list((self.tmp / "state" / "brief-reread").glob("*.json"))), 1)
+
+    def test_faults_in_the_gate_allow_the_action_even_with_a_live_marker(self):
+        self.arm()
+        self.denied()
+        # The real coordinator still runs the other guards on the same event.
+        reread = next(module for module in coordinator.discover()[0] if module.__name__.endswith(".brief_reread"))
+        with mock.patch.object(reread, "after_compaction", side_effect=RuntimeError("cannot read log")):
+            self.assertEqual(self.pre(), {})
+        self.denied()
+
+    def test_stale_and_unreadable_markers_are_discarded(self):
+        for problem in ("stale", "nonfinite", "invalid-json"):
+            with self.subTest(problem=problem):
+                marker = self.arm()
+                self.denied()
+                original = json.loads(marker.read_text(encoding="utf-8"))
+                original["created"] = time.time() - 45 * 60 - 1 if problem == "stale" else float("nan")
+                marker.write_text("{" if problem == "invalid-json" else json.dumps(original), encoding="utf-8")
+                self.assertEqual(self.pre(), {})
+                self.assertFalse(marker.exists())
+
+    def test_missing_assignment_log_or_boundary_releases_the_gate(self):
+        marker = self.arm()
+        self.denied()
+        self.assertEqual(self.pre(transcript_path=str(self.tmp / "missing.jsonl")), {})
+        self.assertFalse(marker.exists())
+
+        marker = self.arm()
+        self.append({"type": "user", "content": {"subtype": "compact_boundary"}, "padding": "x" * (8 << 20)})
+        self.assertEqual(self.pre(), {})
+        self.assertFalse(marker.exists())
+
+        marker = self.arm()
+        self.brief.unlink()
+        self.assertEqual(self.pre(), {})
+        self.assertFalse(marker.exists())
+        self.assertNotIn(CARD, self.compact())
+
+    def test_parallel_requests_have_five_denials_and_then_release(self):
+        marker = self.arm()
+        with ThreadPoolExecutor(max_workers=8) as workers:
+            outcomes = list(workers.map(lambda _: self.pre("mcp__sample__get", {}), range(8)))
+        self.assertEqual([answer.get("permissionDecision") for answer in outcomes].count("deny"), 5)
+        self.assertFalse(marker.exists())
+
+
+def finding(source, threat, limit, closure=""):
+    return (f"### Зауваження ревʼю\nДжерело: {source}\nЗагроза: {threat}\nМежа обіцянки: {limit}\n"
+            f"{closure}\n")
+
+
+class RecoveryTest(CompactionCase):
+    def setUp(self):
+        super().setUp()
+        self.set_role("manager", self.topic, session=SESSION)
+
+    def human_message(self, text):
+        self.append({"type": "user", "origin": {"kind": "human"}, "timestamp": STAMP,
+                     "message": {"role": "user", "content": text}})
+
+    def test_manager_recovers_written_findings_even_if_the_summary_claims_closure(self):
+        kept = finding("review.md#reader", "duplicate rows", "current report only")
+        fenced = "```md\nЗакрито: [evidence](example.md)\n" + finding("example", "example only", "example only") + "```\n"
+        closed = finding("review.md#writer", "stale count", "one reader", "Закрито: [доказ](checks.md)")
+        empty = finding("review.md#order", "wrong order", "manual sort", "Закрито:   ")
+        self.brief.write_text(kept + fenced + closed + empty, encoding="utf-8")
+        self.append({"type": "user", "isCompactSummary": True, "message": {"role": "user", "content": "All fixed."}})
+        restored = self.compact()
+        self.assertIn("records/report-1/brief.md:1", restored)
+        self.assertIn("Джерело: review.md#reader · Загроза: duplicate rows · Межа обіцянки: current report only", restored)
+        self.assertIn("wrong order", restored)
+        self.assertNotIn("stale count", restored)
+        self.assertNotIn("example only", restored)
+        self.assertNotIn("duplicate rows", self.compact(source="resume"))
+
+        with self.brief.open("a", encoding="utf-8") as stream:
+            stream.write("Закрито: [доказ сортування](checks.md)\n")
+        restored = self.compact()
+        self.assertIn("duplicate rows", restored)
+        self.assertNotIn("wrong order", restored)
+        self.set_role("researcher", self.topic, TASK, session=SESSION)
+        self.assertNotIn("duplicate rows", self.compact())
+
+    def test_tight_cap_keeps_review_and_saved_message_pointers(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        self.brief.write_text(finding("review.md", "duplicate rows", "current report"), encoding="utf-8")
+        message = "abcd" * 901
+        saved = self.run_hook("UserPromptSubmit", prompt=message)["additionalContext"]
+        path = next((self.topic / "input" / "pastes").glob("*.md"))
+        relative = path.relative_to(self.topic)
+        self.assertIn(str(relative), saved)
+        self.assertEqual(path.read_text(encoding="utf-8"), message + "\n")
+        self.human_message(message)
+        self.assertIn("«" + message[:500] + "»", self.compact())
+
+        os.environ["CLAUDE_PLUGIN_OPTION_CONTEXT_CAP_CHARS"] = "500"
+        restored = self.compact()
+        when = datetime.fromisoformat(STAMP.replace("Z", "+00:00")).astimezone()
+        self.assertLessEqual(len(restored), 500)
+        self.assertIn("Джерело: review.md · Загроза: duplicate rows · Межа обіцянки: current report", restored)
+        self.assertIn(f"[усього {len(message)} знаків — у журналі сесії, {when:%d.%m %H:%M:%S}, "
+                      f"збережена вставка `{relative}`]", restored)
+        self.assertNotIn(message[:500], restored)
+
+    def test_saved_path_exists_only_when_the_saved_copy_is_available(self):
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        message = "word " * 640
+        self.run_hook("UserPromptSubmit", prompt=message)
+        saved = next((self.topic / "input" / "pastes").glob("*.md"))
+        relative = str(saved.relative_to(self.topic))
+        self.human_message(message)
+        self.assertIn(relative, self.compact())
+
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "false"
+        self.assertNotIn(relative, self.compact())
+        os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
+        saved.unlink()
+        restored = self.compact()
+        self.assertNotIn(relative, restored)
+        self.assertIn("усього 3200 знаків — у журналі сесії", restored)
+
+    def test_review_overflow_points_to_the_records(self):
+        for number in range(1, 6):
+            relative = self.topic / "records" / f"report-{number}" / "brief.md"
+            relative.parent.mkdir(exist_ok=True)
+            relative.write_text(finding(f"review.md#{number}", "details " * 100, "current report"), encoding="utf-8")
+        os.environ["CLAUDE_PLUGIN_OPTION_CONTEXT_CAP_CHARS"] = "500"
+        restored = self.compact()
+        self.assertIn("records/report-1/brief.md:1", restored)
+        self.assertIn("Ще 4 у дорученнях в `records/`.", restored)
+        self.assertLessEqual(len(restored), 500)

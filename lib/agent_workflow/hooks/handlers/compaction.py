@@ -1,4 +1,4 @@
-"""Before compaction: summary instructions. After it: disk state and human words from the transcript.
+"""Before compaction: summary instructions. After it: disk state, reviews and human words.
 
 PreCompact text becomes instructions for the summary. SessionStart with source=compact returns the
 session state file from records/state/ when one names this session or this task.
@@ -8,7 +8,12 @@ from __future__ import annotations
 from pathlib import Path
 from typing import List, Optional
 
-from agent_workflow.compact_words import recovery_with_words, recent_words
+from agent_workflow import paths
+from agent_workflow.compact_words import clip_recovery, recent_words, recovery_with_words, redact_secrets
+from agent_workflow.hooks.handlers import pastes
+from agent_workflow.records.criteria import prose_lines
+from agent_workflow.records.documents import FILLER, RecordError
+from agent_workflow.records.storage import read_bytes
 
 EVENTS = ("PreCompact", "SessionStart")
 ORDER = 80
@@ -16,6 +21,9 @@ KIND = "advisory"
 
 STATE_LIMIT = 3000
 SCAN_BYTES = 65536
+REVIEW_HEADING = "### Зауваження ревʼю"
+REVIEW_FIELDS = ("Джерело", "Загроза", "Межа обіцянки")
+FIELD_LIMIT = 180
 SUMMARY = (
     "Підсумок пиши мовою, якою з тобою говорить людина; код, команди, шляхи, ідентифікатори й цитати лишай дослівно.\n"
     "Рішення й вказівки людини збережи дослівно, з часом повідомлення.\n"
@@ -33,11 +41,95 @@ def handle(event: dict, ctx) -> Optional[dict]:
         return {"context": SUMMARY + "\n" + identity(ctx)}
     if event.get("source") != "compact":
         return None
-    text = recovery_context(ctx)
+
+    budget = ctx.context_remaining_chars
     words = recent_words(event.get("transcript_path"), int(ctx.config["compact_human_messages"]))
+    reviews = ""
+    if ctx.role == "manager" and ctx.topic_root is not None and not event.get("agent_id"):
+        reviews = fit_reviews(open_reviews(ctx.topic_root), budget // 2 if words else budget)
+        if reviews:
+            budget -= len(reviews) + 2
+
+    recovery = recovery_context(ctx)
     if words:
-        text = recovery_with_words(text, words, ctx.context_remaining_chars)
-    return {"context": text}
+        recovery = recovery_with_words(recovery, words, budget, saved_pastes(ctx, words))
+    else:
+        recovery = clip_recovery(recovery, budget)
+    return {"context": "\n\n".join(part for part in (reviews, recovery) if part)}
+
+
+def saved_pastes(ctx, words):
+    saved = {}
+    if ctx.topic_root is not None and ctx.config.get("save_pastes"):
+        directory = ctx.topic_root / "input" / "pastes"
+        for text in {text for _, text in words}:
+            try:
+                target = pastes.find_saved(directory, pastes.paste_digest(text))
+            except (OSError, UnicodeError):
+                continue
+            if target is not None:
+                saved[text] = target.relative_to(ctx.topic_root)
+    return saved
+
+
+def review_sections(text: str):
+    current = None
+    for number, line in prose_lines(text):
+        if line.startswith("#"):
+            if current is not None:
+                yield current
+            current = (number, {}) if line.rstrip() == REVIEW_HEADING else None
+        elif current is not None:
+            label, separator, value = line.partition(":")
+            if separator and (label in REVIEW_FIELDS or label == "Закрито"):
+                current[1][label] = value.strip()
+    if current is not None:
+        yield current
+
+
+def open_reviews(topic: Path):
+    reviews = []
+    for brief in sorted((topic / "records").glob("*/brief.md")):
+        if not paths.valid_task_id(brief.parent.name):
+            continue
+        try:
+            raw, _ = read_bytes(brief)
+            body = raw.decode("utf-8")
+        except (OSError, UnicodeError, RecordError):
+            continue
+        for number, fields in review_sections(body):
+            proof = fields.get("Закрито", "")
+            if proof and proof not in ("—", "-") and not FILLER.fullmatch(proof):
+                continue
+            details = []
+            for label in REVIEW_FIELDS:
+                value = " ".join(redact_secrets(fields.get(label) or "не вказано").split())
+                if len(value) > FIELD_LIMIT:
+                    value = value[:FIELD_LIMIT - 1].rstrip() + "…"
+                details.append(f"{label}: {value}")
+            reviews.append((f"{brief.relative_to(topic)}:{number}", " · ".join(details)))
+    return reviews
+
+
+def fit_reviews(reviews: list, budget: int) -> str:
+    if not reviews:
+        return ""
+    header = "Відкриті зауваження ревʼю:"
+    text = header
+    for index, (source, details) in enumerate(reviews):
+        row = f"\n- `{source}` · {details}"
+        remaining = len(reviews) - index - 1
+        suffix = f"\nЩе {remaining} у дорученнях в `records/`." if remaining else ""
+        if len(text) + len(row) + len(suffix) > budget:
+            if index == 0:
+                pointer = f"{header} {len(reviews)}. Почни з `{source}`."
+                if len(pointer) <= budget:
+                    return pointer
+                pointer = f"{header} {len(reviews)} у `records/`."
+                return pointer if len(pointer) <= budget else ""
+            return text + f"\nЩе {remaining + 1} у дорученнях в `records/`."
+        text += row
+    return text
 
 
 def recovery_context(ctx) -> str:

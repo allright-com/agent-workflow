@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import time
+from pathlib import Path
 from typing import Optional
 
 from agent_workflow import paths, transcript
@@ -17,6 +18,14 @@ ORDER = 90
 KIND = "advisory"
 
 
+def paste_digest(prompt: str) -> str:
+    return hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
+
+
+def find_saved(directory: Path, digest: str) -> Optional[Path]:
+    return next((path for path in sorted(directory.glob(f"*-{digest}.md")) if path.is_file()), None)
+
+
 def handle(event: dict, ctx) -> Optional[dict]:
     if ctx.role is None or not ctx.config.get("save_pastes") or ctx.topic_root is None:
         return None
@@ -25,11 +34,11 @@ def handle(event: dict, ctx) -> Optional[dict]:
         return None
     if len(prompt) < int(ctx.config.get("paste_min_chars") or 0):
         return None
-    digest = hashlib.sha256(prompt.encode("utf-8")).hexdigest()[:12]
+    digest = paste_digest(prompt)
     directory = ctx.topic_root / "input" / "pastes"
-    existing = sorted(directory.glob(f"*-{digest}.md")) if directory.is_dir() else []
-    target = existing[0] if existing else directory / f"{time.strftime('%Y-%m-%d', time.gmtime())}-{digest}.md"
-    if not existing:
+    target = find_saved(directory, digest)
+    if target is None:
+        target = directory / f"{time.strftime('%Y-%m-%d', time.gmtime())}-{digest}.md"
         paths.atomic_write_text(target, prompt if prompt.endswith("\n") else prompt + "\n", mode=0o600)
     relative = target.relative_to(ctx.topic_root)
     size = plural(len(prompt), "знак", "знаки", "знаків")

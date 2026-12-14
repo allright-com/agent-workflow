@@ -95,6 +95,9 @@ def module_name(module: object) -> str:
 def run_handlers(event_name: str, event: dict, ctx: Context, modules: Sequence[object],
                  failures: Sequence[Tuple[str, str, str]] = ()) -> Tuple[List[Tuple[object, dict]], List[dict]]:
     """Results as (module, answer) pairs in ORDER, plus a trace for the journal."""
+    if event_name == "SessionStart" and event.get("source") == "compact" and ctx.role == "manager":
+        # Leave room for review findings and source pointers before repeating the role hint.
+        modules = sorted(modules, key=lambda module: module_name(module) == "role_context")
     results: List[Tuple[object, dict]] = []
     trace: List[dict] = []
     for name, kind, error in failures:
