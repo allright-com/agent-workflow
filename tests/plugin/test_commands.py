@@ -329,3 +329,23 @@ class DoctorTest(IsolatedTestCase):
         self.assertEqual(live["state"], doctor.UNVERIFIED)
         self.assertIn(code, (1, 2, 3))
         self.assertNotEqual(code, 0)
+
+    def test_invalid_minute_options_are_reported_in_text_and_json(self):
+        settings = self.tmp / "settings.json"
+        settings.write_text(json.dumps({"pluginConfigs": {doctor.PLUGIN_ID: {
+            "options": {"away_summary_min": -1, "turn_time_limit_min": 10}
+        }}}), encoding="utf-8")
+        environ = {"CLAUDE_CONFIG_DIR": str(self.tmp), "CLAUDE_PLUGIN_OPTION_TURN_TIME_LIMIT_MIN": "2.5"}
+        args = argparse.Namespace(live=False, model="haiku", plugin_dir=None, json=True)
+        report = io.StringIO()
+        output = io.StringIO()
+        with mock.patch.dict(os.environ, environ), mock.patch.object(doctor.shutil, "which", return_value=None):
+            with redirect_stdout(report):
+                doctor.run(args)
+            args.json = False
+            with redirect_stdout(output):
+                doctor.run(args)
+        detail = "Діють типові значення: turn_time_limit_min='2.5', away_summary_min=-1"
+        self.assertIn({"id": "minute_options", "state": "unsupported", "detail": detail},
+                      json.loads(report.getvalue())["checks"])
+        self.assertIn(f"Параметри хвилин: {detail}", output.getvalue())

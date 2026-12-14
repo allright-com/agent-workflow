@@ -72,6 +72,10 @@ def run(args: argparse.Namespace) -> int:
     else:
         checks.append(Check("live", "Жива перевірка хуків", UNVERIFIED, "не запускалась; запусти: agent-workflow "
                             "doctor --live (платно, один короткий claude -p)"))
+    problems = config.minute_option_problems()
+    if problems:
+        checks.append(Check("minute_options", "Параметри хвилин", UNSUPPORTED,
+                            "Діють типові значення: " + ", ".join(problems)))
     states = {check.state for check in checks}
     code = 1 if UNSUPPORTED in states else 2 if UNVERIFIED in states else 0
     environment_missing = any(check.key in ("python", "claude") and check.state == UNSUPPORTED for check in checks)
