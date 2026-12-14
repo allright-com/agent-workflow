@@ -7,9 +7,11 @@ import sys
 
 from tests.plugin.helpers import IsolatedTestCase, ROOT
 from tests.plugin.test_commands import FakeClaude, call
+from tests.plugin.test_coordinator import run
 from tests.records.support import fill_brief
 
 from agent_workflow import records
+from agent_workflow.hooks import coordinator
 
 
 class ReviewRoundsTest(IsolatedTestCase):
@@ -158,3 +160,38 @@ class ReviewRoundsTest(IsolatedTestCase):
                 code, out, err = call([launcher, "executor", "--task", "report-4", "--dry-run"], cwd=self.topic)
                 self.assertEqual(code, 0, err)
                 self.assertEqual(json.loads(out)["command"][0], str(claude.path))
+
+    def test_brief_template_example_drives_review_rounds_and_compaction(self):
+        template = (ROOT / "templates" / "brief.md").read_text(encoding="utf-8")
+        _, fence, example = template.partition("```md\n")
+        self.assertTrue(fence, "The brief template must include a fenced review example.")
+        example, _, _ = example.partition("```\n")
+        open_example, _, _ = example.partition("Закрито: ")
+        subject = next(line.removeprefix("Предмет ревʼю: ") for line in example.splitlines()
+                       if line.startswith("Предмет ревʼю: "))
+        for number in (1, 2, 3):
+            self.brief(number, subject)
+        fourth = self.brief(4, None, kind=None)
+        original = fourth.read_text(encoding="utf-8")
+        self.set_role("manager", self.topic)
+        event = {"source": "compact", "cwd": str(self.topic)}
+        modules, _ = coordinator.discover()
+
+        without_word = "\n".join(line for line in open_example.splitlines() if not line.startswith("Слово людини:"))
+        fourth.write_text(original + "\n```md\n" + without_word + "\n```\n", encoding="utf-8")
+        self.assertEqual(records.task_review_check(self.topic, "report-4")["code"], 0)
+        self.assertNotIn("Відкриті зауваження ревʼю:", run("SessionStart", event, modules))
+
+        fourth.write_text(original + "\n" + without_word, encoding="utf-8")
+        check = records.task_review_check(self.topic, "report-4")
+        self.assertEqual(check["code"], 1, check)
+        self.assertIn("три кола виправлень", check["message"])
+        fourth.write_text(original + "\n" + open_example, encoding="utf-8")
+        self.assertEqual(records.task_review_check(self.topic, "report-4")["code"], 0)
+        context = json.loads(run("SessionStart", event, modules))["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("records/report-4/brief.md:", context)
+        self.assertIn("Джерело: [запис рецензента](review.md#rows) · Загроза: підсумок містить дублікати рядків"
+                      " · Межа обіцянки: поточний звіт", context)
+
+        fourth.write_text(original + "\n" + example, encoding="utf-8")
+        self.assertNotIn("Відкриті зауваження ревʼю:", run("SessionStart", event, modules))
