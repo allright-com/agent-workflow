@@ -221,27 +221,51 @@ MCP, `WebFetch` і `WebSearch` не проходять через цей Bash-р
 ### Дії конекторів (`PreToolUse`, MCP)
 
 У сесії з роллю хук звіряє повну назву `mcp__<сервер>__<дія>` зі списками, які задає людина.
-Збіг із `mcp_deny` дає відмову всім ролям. Далі збіг із `mcp_allow` дає дозвіл без питання.
-Обидва параметри мають тип `string` із `multiple: true`. Додай кожен шаблон окремим значенням
-в `/plugin configure`. Шаблони враховують регістр і підтримують `*`, `?` і групи на кшталт `[ab]`.
-Наприклад, `mcp__sample__get_*` охоплює `mcp__sample__get_item`. Хуки отримують списки через кому,
-як і для `own_repos`.
+Збіг із шаблоном `mcp_deny` дає відмову всім ролям. Далі точний збіг із `mcp_allow` дає дозвіл без питання.
+Обидва списки враховують регістр і приймають окремі значення в `/plugin configure`. У `mcp_deny` діють `*`, `?`
+і групи на кшталт `[ab]`. Наприклад, `mcp__sample__get_*` охоплює `mcp__sample__get_item`.
+До `mcp_allow` додай повну назву кожної перевіреної дії, як-от `mcp__sample__get_change_log`.
+Хуки отримують ці списки через кому, як і для `own_repos`.
 
-Без збігу зі списками хук розбиває назву дії на слова за `_`, `-`, `.` і переходами в `camelCase`.
-Перше слово має бути дієсловом читання, як-от `get`, `list`, `search`, `read`, `fetch`, `find`,
-`describe`, `show` або `view`. Після кожного `and`, `or`, `then` і `plus` також має стояти дієслово читання.
-Так проходять `get_item`, `fetch-item`, `viewItem` та `get_or_find_item`. Решту слів хук звіряє з переліком
-дієслів зміни чи виконання, відкидаючи цифри в кінці слова, як у `create2`. У простих назвах `commit(s)`,
-`run(s)`, `merge_request(s)`, `pull_request(s)` і `workflow_run(s)` після дієслова читання є назвами обʼєктів.
-`get_commit` і `list_merge_requests` проходять без питання.
+Без збігу зі списками хук дозволяє дію за закритим переліком слів. Назву дії ділять `_`, `-`, `.` і межі
+`camelCase`. Для перевірки слів регістр зводиться до нижнього, а цифри залишаються частиною слова.
+Уся назва й кожна частина після сполучника починаються дієсловом читання. Далі в частині допускаються
+тільки наведені обʼєкти й уточнення.
 
-Для `get_or_create_item`, `getAndIncrement`, `get_or_init_item`, універсального `query`, а також дій на кшталт
-`execute_sql_readonly`, `download_items` та імен із додатковим `__` потрібен дозвіл людини. Хук оцінює назву,
-яку дав сервер. Фактичну поведінку дії перевіряє людина. Оманливу назву можна закрити через `mcp_deny`.
-Для точкового дозволу додай до `mcp_allow` повну назву перевіреної дії окремим значенням у `/plugin configure`.
-Наприклад, `mcp__sample__get_change_log` дозволяє саме цю дію.
+- Дієслова читання — `describe`, `fetch`, `find`, `get`, `list`, `read`, `search`, `show`, `view`.
+- Сполучники — `and`, `or`, `plus`, `then`.
+- `merge` і `pull` допускаються після дієслова лише перед `request` або `requests`.
+- Обʼєкти й уточнення
 
-Решту дій виконавцеві й дослідникові хук відхиляє з підказкою про `mcp_allow`.
+  ```text
+  attachment attachments board boards branch branches by
+  calendar calendars channel channels check checks code comment comments
+  commit commits contact contacts content contents conversation conversations current
+  diff diffs discussion discussions doc docs document documentation documents
+  draft drafts email emails event events file files folder folders
+  group groups history issue issues item items jira label labels latest
+  log logs me member members message messages metadata milestone milestones
+  my note notes page pages permission permissions pipeline pipelines
+  presentation presentations profile profiles project projects recent release releases
+  repositories repository request requests review reviews run runs
+  sheet sheets space spaces sprint sprints status statuses
+  tag tags task tasks team teams thread threads tree trees
+  user users value values version versions wiki work workflow workflows
+  ```
+
+Перелік спирається на описи читань файлів, документів, пошти, календаря й чатів, а також репозиторіїв і трекерів.
+[Google Workspace](https://developers.google.com/workspace/guides/configure-mcp-servers),
+[метадані Google Drive](https://developers.google.com/workspace/drive/api/reference/mcp/tools_list/get_file_metadata),
+[GitHub](https://github.com/github/github-mcp-server#tools), [GitLab](https://docs.gitlab.com/user/model_context_protocol/mcp_server_tools/),
+[Jira](https://support.atlassian.com/atlassian-ai-gateway/docs/supported-tools/#read_jira),
+[Linear](https://linear.app/docs/mcp), [Slack](https://docs.slack.dev/ai/slack-mcp-server/#slack-mcp-server-features).
+
+`get_or_find_item`, `get_commit`, `get_pull_request_files` і `list_pull_request_comments` проходять.
+`fetch_url_to_file`, `get_pull_request_and_update` і `query` потребують згоди людини за відсутності точного дозволу.
+Хук оцінює назву, яку дав сервер. Фактичну поведінку дії перевіряє людина. Оманливу назву можна закрити через `mcp_deny`.
+
+Виконавцеві й дослідникові відмова називає дію, слово чи форму, якої хук не розпізнав, і дає рядок
+`"mcp_allow": ["mcp__sample__get_change_log"]` з точною назвою для налаштування цієї дії.
 У фоновій сесії на діалог нікому відповісти. Менеджерові Claude Code показує діалог підтвердження
 для цього виклику. Відмова або питання іншого хуку має перевагу над дозволом.
 Якщо хук організації чи машини відхиляє виклик раніше, плагін може його не отримати.
