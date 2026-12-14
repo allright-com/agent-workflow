@@ -32,6 +32,7 @@ MIN_PYTHON = (3, 9)
 LIVE_EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop")
 BOUNDARY_TOOLS = {"Bash", "Write", "Edit", "NotebookEdit", "Agent", "Task"}
 MCP_NAMESPACE = "mcp__…"
+FLAT_MATCHER_OPTION = re.compile(r"(?:\\.|\[\^?\]?(?:\\.|[^\\\]])*\]|[^\\()[\]|])+")
 COORDINATOR_PATH = Path("lib/agent_workflow/hooks/coordinator.py")
 
 
@@ -220,7 +221,8 @@ def check_hooks(listed: Optional[list]) -> Check:
         return Check("hooks", "Хуки плагіна", UNSUPPORTED, "hooks має бути об'єктом із викликами координатора")
     events = LIVE_EVENTS + ("PreCompact", "PostToolUse", "PostToolUseFailure", "Notification", "Interrupt",
                             "StopFailure", "SessionEnd")
-    missing = list(filter(None, (registration_problem(hooks, event, root) for event in events)))
+    registration_problems = list(filter(None, (registration_problem(hooks, event, root) for event in events)))
+    missing = [detail for state, detail in registration_problems if state == UNSUPPORTED]
     if missing:
         lacking = ", ".join(missing)
         return Check("hooks", "Хуки плагіна", UNSUPPORTED, f"зареєстровано не все: бракує {lacking}")
@@ -230,6 +232,9 @@ def check_hooks(listed: Optional[list]) -> Check:
                      "координатор не підтвердив склад обробників `PreToolUse`")
     if problems:
         return Check("hooks", "Хуки плагіна", UNSUPPORTED, "вади обробників `PreToolUse` — " + ", ".join(problems))
+    unverified = [detail for state, detail in registration_problems if state == UNVERIFIED]
+    if unverified:
+        return Check("hooks", "Хуки плагіна", UNVERIFIED, ", ".join(unverified))
     try:
         installed = json.loads((root / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8")).get("version")
     except (OSError, ValueError):
@@ -255,25 +260,38 @@ def pretool_handler_problems(root: Path) -> Optional[List[str]]:
     return None
 
 
-def matcher_covers_mcp(matcher: str) -> bool:
+def matcher_covers_mcp(matcher: str) -> Optional[bool]:
     pattern = matcher.removeprefix("^").removesuffix("$")
     if pattern.startswith("(") and pattern.endswith(")"):
-        pattern = pattern[1:-1].removeprefix("?:")
-    options = pattern.split("|")
-    return (any(option in (".*", ".+", "mcp__.*", "mcp__.+") for option in options)
-            and all(re.fullmatch(r"[A-Za-z0-9_-]+|(?:mcp__)?\.[*+]", option) for option in options))
+        if pattern.startswith("(?:"):
+            pattern = pattern[3:-1]
+        elif pattern.startswith("(?"):
+            return None
+        else:
+            pattern = pattern[1:-1]
+    # A pipe in an escape or character class cannot introduce a wildcard branch.
+    options = FLAT_MATCHER_OPTION.findall(pattern)
+    if "|".join(options) != pattern:
+        return None
+    branches = [option.removeprefix("^").removesuffix("$") for option in options]
+    if any(branch in (".*", ".+", "mcp__.*", "mcp__.+") for branch in branches):
+        return True
+    if all(re.fullmatch(r"[A-Za-z0-9_-]+(?:\.[*+])?", branch) for branch in branches):
+        return False
+    return None
 
 
 def registered_coordinator(hooks: dict, event: str, root: Path) -> bool:
     return registration_problem(hooks, event, root) is None
 
 
-def registration_problem(hooks: dict, event: str, root: Path) -> Optional[str]:
+def registration_problem(hooks: dict, event: str, root: Path) -> Optional[Tuple[str, str]]:
     groups = hooks.get(event)
     coordinator_path = root / COORDINATOR_PATH
     if not isinstance(groups, list) or not coordinator_path.is_file():
-        return event
+        return UNSUPPORTED, event
     covered = set()
+    unverified_matchers = set()
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
             continue
@@ -281,15 +299,6 @@ def registration_problem(hooks: dict, event: str, root: Path) -> Optional[str]:
         if not isinstance(matcher, str):
             continue
         unrestricted = matcher in ("", "*")
-        tools = set()
-        if event == "PreToolUse":
-            try:
-                tools = BOUNDARY_TOOLS.copy() if unrestricted else {
-                    tool for tool in BOUNDARY_TOOLS if re.fullmatch(matcher, tool)}
-            except re.error:
-                continue
-            if unrestricted or matcher_covers_mcp(matcher):
-                tools.add(MCP_NAMESPACE)
         for hook in group["hooks"]:
             if not isinstance(hook, dict) or hook.get("type") != "command" or hook.get("command") != "python3":
                 continue
@@ -299,17 +308,34 @@ def registration_problem(hooks: dict, event: str, root: Path) -> Optional[str]:
             target = str(args[1]).replace("${CLAUDE_PLUGIN_ROOT}", str(root))
             if Path(target).resolve() != coordinator_path.resolve():
                 continue
-            if event == "PreToolUse":
-                if hook.get("onFailure") == "block":
-                    covered.update(tools)
-            elif unrestricted:
+            if event == "PreToolUse" and hook.get("onFailure") != "block":
+                continue
+            if unrestricted:
                 return None
+            if event != "PreToolUse":
+                continue
+            try:
+                pattern = re.compile(matcher)
+            except (re.error, OverflowError, RecursionError):
+                unverified_matchers.add(matcher)
+            else:
+                covered.update(tool for tool in BOUNDARY_TOOLS if pattern.fullmatch(tool))
+                mcp_coverage = matcher_covers_mcp(matcher)
+                if mcp_coverage is None:
+                    unverified_matchers.add(matcher)
+                elif mcp_coverage:
+                    covered.add(MCP_NAMESPACE)
+            break
     if event != "PreToolUse":
-        return event
+        return UNSUPPORTED, event
     missing = sorted((BOUNDARY_TOOLS | {MCP_NAMESPACE}) - covered)
-    if missing:
-        return f"{event} (matcher із onFailure: block має покривати {', '.join(missing)})"
-    return None
+    if not missing:
+        return None
+    if unverified_matchers:
+        matchers = ", ".join(repr(matcher) for matcher in sorted(unverified_matchers))
+        return (UNVERIFIED, f"{event} (синтаксис matcher {matchers} поза межами перевірки. Покриття "
+                            f"{', '.join(missing)} потребує ручної перевірки)")
+    return UNSUPPORTED, f"{event} (matcher із onFailure: block має покривати {', '.join(missing)})"
 
 
 def managed_dir() -> Path:

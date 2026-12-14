@@ -4,12 +4,23 @@ import json
 import os
 import shlex
 import subprocess
+from itertools import product
 from unittest.mock import patch
 
 from tests.plugin.helpers import IsolatedTestCase, ROOT, fake_handler
 from tests.plugin.test_coordinator import run
 
 from agent_workflow.hooks import coordinator
+from agent_workflow.hooks.handlers import connectors
+
+
+CHANGE_WORDS = (
+    "create", "update", "delete", "remove", "set", "put", "post", "patch", "write", "insert", "upsert", "add",
+    "send", "move", "copy", "rename", "share", "trash", "archive", "publish", "execute", "run", "invoke", "apply",
+    "import", "save", "replace", "upload", "trigger", "increment", "decrement", "mark", "lock", "unlock", "claim",
+    "unclaim", "ack", "acknowledge", "approve", "assign", "unassign", "close", "reopen", "enable", "disable",
+    "pin", "unpin", "star", "unstar", "subscribe", "unsubscribe", "vote", "unvote", "unarchive", "pull",
+)
 
 
 class HookCase(IsolatedTestCase):
@@ -30,17 +41,35 @@ class ConnectorGuardTest(HookCase):
             self.set_role(role)
             for action in ("get", "get_item", "list_items", "search_items", "read_item", "fetch-item", "get.item",
                            "find_items", "describe_item", "show_item", "viewItem", "getURLDetails", "getSqlSchema",
-                           "get_or_find_item"):
+                           "search_files", "read_file_content", "fetch_document", "get_or_find_item",
+                           "getOrFindItemAndReadMetadata", "fetch-then-show-item"):
                 with self.subTest(role=role, action=action):
                     answer = self.pretool(f"mcp__sample__{action}", {})
                     self.assertEqual(answer.get("permissionDecision"), "allow")
+
+    def test_compound_read_actions_require_a_read_verb_in_each_part(self):
+        read_verbs = ("get", "list", "search", "read", "fetch", "find", "describe", "show", "view")
+        conjunctions = ("and", "or", "then", "plus")
+        other_verbs = (*CHANGE_WORDS, "init", "juggle")
+        unexpectedly_allowed = []
+        for verb, conjunction, other, separator, suffix in product(
+            read_verbs, conjunctions, other_verbs, ("_", "-", ".", ""), ("", "2", "10")
+        ):
+            words = (verb, conjunction, other + suffix, "item")
+            action = separator.join(words) if separator else verb + "".join(word.title() for word in words[1:])
+            if connectors.is_read_action(action):
+                unexpectedly_allowed.append(action)
+        self.assertEqual(len(unexpectedly_allowed), 0, f"Unexpected automatic allows: {unexpectedly_allowed[:8]}")
 
     def test_mixed_and_generic_actions_require_permission(self):
         for role, decision in (("executor", "deny"), ("researcher", "deny"), ("manager", "ask")):
             self.set_role(role)
             for action in ("get_or_create_item", "getOrCreateContact", "fetch-and-update-item", "getURLAndPOSTItem",
                            "find.or.remove.item", "get_or_query_items", "query", "query_items", "execute", "run",
-                           "sql"):
+                           "sql", "getAndIncrement", "read_and_mark_as_read", "fetch-and-lock", "get_or_create2",
+                           "get.or.init.item", "get_or_find_item_then_juggle", "get_item_plus", "get_and_or_find_item",
+                           "get_commit_and_delete", "get_and_find_workflow_run", "get_pull_request_and_update",
+                           "get_commit_history", "get_post", "get_change_log"):
                 with self.subTest(role=role, action=action):
                     tool = f"mcp__sample__{action}"
                     answer = self.pretool(tool, {})
@@ -51,12 +80,21 @@ class ConnectorGuardTest(HookCase):
 
     def test_mutation_and_execution_words_prevent_automatic_allow(self):
         self.set_role("executor")
-        for word in ("create", "update", "delete", "remove", "set", "put", "post", "patch", "write", "insert",
-                     "upsert", "add", "send", "move", "copy", "rename", "share", "trash", "archive", "publish",
-                     "execute", "run", "invoke", "apply", "import", "save", "replace", "upload", "trigger"):
-            with self.subTest(word=word):
-                answer = self.pretool(f"mcp__sample__get_and_{word}_item", {})
+        for word, suffix in product(CHANGE_WORDS, ("", "2")):
+            with self.subTest(word=word, suffix=suffix):
+                answer = self.pretool(f"mcp__sample__get_{word}{suffix}_item", {})
                 self.assertEqual(answer.get("permissionDecision"), "deny")
+
+    def test_read_objects_can_share_words_with_mutating_actions(self):
+        objects = ("commit", "run", "merge_request", "pull_request", "workflow_run")
+        for role in ("executor", "researcher", "manager"):
+            self.set_role(role)
+            for verb, noun, plural in product(("get", "list"), objects, ("", "s")):
+                action = f"{verb}_{noun}{plural}"
+                with self.subTest(role=role, action=action):
+                    answer = self.pretool(f"mcp__sample__{action}", {})
+                    self.assertEqual(answer.get("permissionDecision"), "allow")
+            self.assertEqual(self.pretool("mcp__sample__getWorkflowRuns", {}).get("permissionDecision"), "allow")
 
     def test_unknown_actions_are_refused_for_background_roles(self):
         for role in ("executor", "researcher"):
@@ -91,6 +129,16 @@ class ConnectorGuardTest(HookCase):
             answer = self.pretool(tool, {})
             self.assertEqual(answer.get("permissionDecision"), "deny", tool)
             self.assertIn("mcp_deny", answer["permissionDecisionReason"])
+
+    def test_exact_allow_applies_to_one_action_and_keeps_explicit_deny(self):
+        self.set_role("researcher")
+        action = "mcp__sample__get_and_increment"
+        self.configure(mcp_allow=action)
+        self.assertEqual(self.pretool(action, {}).get("permissionDecision"), "allow")
+        for other in ("mcp__sample__get_and_increment2", "mcp__other__get_and_increment"):
+            self.assertEqual(self.pretool(other, {}).get("permissionDecision"), "deny", other)
+        self.configure(mcp_deny=action)
+        self.assertIn("mcp_deny", self.pretool(action, {})["permissionDecisionReason"])
 
     def test_sessions_without_a_role_keep_native_permissions(self):
         self.configure(mcp_deny="mcp__*")

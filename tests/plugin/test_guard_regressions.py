@@ -186,7 +186,16 @@ class DoctorRegressionTest(IsolatedTestCase):
         native = "Bash|Write|Edit|NotebookEdit|Agent|Task"
         for matcher, state in ((native, doctor.UNSUPPORTED),
                                (native + "|mcp__sample__.*", doctor.UNSUPPORTED),
-                               (native + "|(?:mcp__.*)suffix", doctor.UNSUPPORTED),
+                               (native + "|(?:mcp__.*)suffix", doctor.UNVERIFIED),
+                               (native + "|(?:Read|mcp__.*)suffix", doctor.UNVERIFIED),
+                               (f"(?={native}|mcp__.*)", doctor.UNVERIFIED),
+                               (native + "|[|mcp__.*|]", doctor.UNVERIFIED),
+                               (native + "|mcp__[a-z]+__.*", doctor.UNVERIFIED),
+                               (native + "|[", doctor.UNVERIFIED),
+                               (native + "|mcp__.*|Read.*", doctor.SUPPORTED),
+                               (f"^(?:{native}|Read.*|mcp__.*)$", doctor.SUPPORTED),
+                               (f"^(Read.*|{native}|mcp__.+)$", doctor.SUPPORTED),
+                               (f"^(?:{native}|Read[0-9]+|mcp__.*)$", doctor.SUPPORTED),
                                (f"^(?:{native}|mcp__.*)$", doctor.SUPPORTED),
                                ("", doctor.SUPPORTED), ("*", doctor.SUPPORTED)):
             with self.subTest(matcher=matcher):
@@ -197,9 +206,13 @@ class DoctorRegressionTest(IsolatedTestCase):
                 if state == doctor.UNSUPPORTED:
                     self.assertIn("matcher", check.detail)
                     self.assertIn("mcp__", check.detail)
+                if state == doctor.UNVERIFIED:
+                    self.assertIn("синтаксис", check.detail)
+                    self.assertIn("matcher", check.detail)
+                    self.assertIn(matcher, check.detail)
         groups[0]["matcher"] = native
         groups.append(copy.deepcopy(groups[0]))
-        groups[1]["matcher"] = "mcp__.*"
+        groups[1]["matcher"] = "mcp__.*|Read.*"
         config.write_text(json.dumps(manifest), encoding="utf-8")
         self.assertEqual(self.check_installation(root).state, doctor.SUPPORTED)
         groups[1]["hooks"][0].pop("onFailure")
