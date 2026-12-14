@@ -16,7 +16,10 @@ from pathlib import Path
 from typing import Optional
 
 from agent_workflow import paths, transcript
-from agent_workflow.registry import store, watch
+from agent_workflow.records.documents import RecordError
+from agent_workflow.records.operations import STATUS_WORDS
+from agent_workflow.records.storage import list_names, read_document, read_json
+from agent_workflow.registry import states, store, view, watch
 
 EVENTS = ("UserPromptSubmit", "PreToolUse")
 ORDER = 40
@@ -29,6 +32,8 @@ SESSION_MESSAGE_PREFIXES = ("<cross-session-message", "<agent-message",
                             "Another Claude session sent a message", "[Cross-session idle notice]")
 CURRENT_PROMPT_WINDOW_SECONDS = 120
 KEEP_TURNS = 200
+SUMMARY_ITEMS = 3
+HISTORY_EVENT = re.compile(r"([0-9]+)-[a-z]+\.json")
 
 
 def handle(event: dict, ctx) -> Optional[dict]:
@@ -93,7 +98,7 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
         kind = "human"
         parts = []
         if ctx.role == "manager":
-            summary = away_summary(event, prompt, prompt_id, now, int(ctx.config["away_summary_min"]))
+            summary = away_summary(event, ctx, prompt, prompt_id, now)
             if summary:
                 parts.append(summary)
             limit = int(ctx.config.get("turn_time_limit_min") or 0)
@@ -123,7 +128,8 @@ def on_prompt(event: dict, ctx) -> Optional[dict]:
     return {"context": context} if context else None
 
 
-def away_summary(event: dict, prompt: str, prompt_id: Optional[str], now: float, threshold: int) -> Optional[str]:
+def away_summary(event: dict, ctx, prompt: str, prompt_id: Optional[str], now: float) -> Optional[str]:
+    threshold = int(ctx.config["away_summary_min"])
     path = event.get("transcript_path")
     if not threshold or not isinstance(path, str) or not path:
         return None
@@ -132,8 +138,97 @@ def away_summary(event: dict, prompt: str, prompt_id: Optional[str], now: float,
         return None
     hours, minutes = divmod(int((now - previous) // 60), 60)
     duration = f"{hours} год {minutes} хв" if hours else f"{minutes} хв"
-    return (f"Людина мовчала {duration}. Почни з короткого підсумку до пʼяти рядків. Скажи, що змінилося за перерву "
-            'і чи чекає щось від неї. Якщо дій не потрібно, досить слова "нічого". Потім відповідай на її повідомлення.')
+    facts = away_facts(ctx, previous, now)
+    return (f"Людина мовчала {duration}. {facts} Почни з підсумку до пʼяти рядків. Скажи, що змінилося за перерву "
+            "і чи чекає щось від неї. Потім відповідай на її повідомлення.")
+
+
+def away_facts(ctx, previous: float, now: float) -> str:
+    if ctx.topic_root is None:
+        return "Не вдалося звірити доручення й реєстр: тему сесії не задано."
+    tasks, incomplete = changed_tasks(ctx.topic_root, previous)
+    active_states = (*states.BUSY, states.NEEDS_HUMAN, states.INTERRUPTED)
+    sessions = [
+        session for session in view.collect(now=now, topic=ctx.topic_root)
+        if session.session_id != ctx.session_id
+        and (session.state in active_states or session.updated_at > previous)
+    ]
+    sessions.sort(key=lambda session: (-session.updated_at, session.session_id))
+    agents = []
+    for session in sessions:
+        identity = store.file_stem(session.session_id)[:8]
+        if paths.valid_task_id(session.task):
+            identity = f"{session.task} ({identity})"
+        agents.append(f"{identity} — {session.label}")
+
+    facts = []
+    if tasks:
+        facts.append(f"Доручення за записами — {summary_items(tasks)}.")
+    if agents:
+        facts.append(f"Сесії в реєстрі — {summary_items(agents)}.")
+    if incomplete:
+        facts.append("Частину записів доручень не вдалося звірити.")
+    return " ".join(facts) or 'У записах і реєстрі змін не видно. Якщо дій не потрібно, досить слова "нічого".'
+
+
+def summary_items(items: list) -> str:
+    shown = ", ".join(items[:SUMMARY_ITEMS])
+    remaining = len(items) - SUMMARY_ITEMS
+    return f"{shown}, ще {remaining}" if remaining > 0 else shown
+
+
+def changed_tasks(topic: Path, previous: float) -> tuple[list[str], bool]:
+    records = topic / "records"
+    try:
+        task_ids = list_names(records)
+    except FileNotFoundError:
+        return [], False
+    except (OSError, RecordError):
+        return [], True
+
+    changes = []
+    incomplete = False
+    for task_id in task_ids:
+        if not paths.valid_task_id(task_id):
+            continue
+        brief = records / task_id / "brief.md"
+        try:
+            modified = brief.lstat().st_mtime
+            if modified <= previous:
+                continue
+            header = read_document(brief, "brief", task_id + "-brief")["header"]
+            status = header["status"]
+            label = f"{task_id} — {STATUS_WORDS[status]}"
+            changed_at = (store.epoch(header.get("created-at")) if status == "ready" else
+                          last_transition(brief.parent / "history", task_id, status))
+            if changed_at is None and "created-at" not in header:
+                # A legacy brief without a transition timestamp only proves the record was updated.
+                changes.append((modified, label + " (оновлений запис)"))
+            elif changed_at is None:
+                incomplete = True
+            elif changed_at > previous:
+                changes.append((changed_at, label))
+        except FileNotFoundError:
+            continue
+        except (OSError, UnicodeError, RecordError):
+            incomplete = True
+    changes.sort(key=lambda item: (-item[0], item[1]))
+    return [label for _, label in changes], incomplete
+
+
+def last_transition(history: Path, task_id: str, status: str) -> Optional[float]:
+    try:
+        names = list_names(history)
+    except FileNotFoundError:
+        return None
+    events = [(int(match[1]), name) for name in names if (match := HISTORY_EVENT.fullmatch(name))]
+    if not events:
+        return None
+    _, latest = max(events)
+    change, _ = read_json(history / latest)
+    if change.get("task_id") == task_id and change.get("to") == status and change.get("from") != status:
+        return store.epoch(change.get("at"))
+    return None
 
 
 def previous_human_time(path: str, prompt: str, prompt_id: Optional[str], now: float) -> Optional[float]:

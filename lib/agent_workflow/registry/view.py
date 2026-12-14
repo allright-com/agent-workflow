@@ -280,8 +280,9 @@ def _attach_delivery(session: Session) -> None:
 
 def collect(now: Optional[float] = None, stale_min: float = STALE_MIN,
             statuses: Optional[Callable[[Iterable], Dict]] = None,
-            continued: Optional[Callable[[dict], Optional[bool]]] = None) -> List[Session]:
-    """Every known session: registry records plus launches whose session has not reported yet."""
+            continued: Optional[Callable[[dict], Optional[bool]]] = None,
+            topic: Optional[Path] = None) -> List[Session]:
+    """Registry records plus unreported launches, optionally for one topic."""
     now = time.time() if now is None else now
     statuses = statuses or process.statuses
     continued = continued or cached_continued
@@ -290,6 +291,8 @@ def collect(now: Optional[float] = None, stale_min: float = STALE_MIN,
     sessions = [Session(record, launches.get(record["session_id"])) for record in records]
     known = {record["session_id"] for record in records}
     sessions += [Session(None, launch) for sid, launch in launches.items() if sid not in known]
+    if topic is not None:
+        sessions = [session for session in sessions if same_path(session.topic, topic)]
     checks = []
     for session in sessions:
         record = session.record

@@ -15,6 +15,8 @@ from tests.plugin.test_transcript import final, launch, notification, result, ta
 
 from agent_workflow.hooks import coordinator
 from agent_workflow.hooks.handlers import answer_first, compaction, pastes, promise, role_context, subagents, write_scope
+from agent_workflow.records import operations
+from agent_workflow.registry import states, store
 
 
 NON_HUMAN_MESSAGES = (
@@ -245,6 +247,52 @@ class ManagerReplyTest(IsolatedTestCase):
         self.assertTrue(context.startswith("Людина мовчала 1 год 0 хв."))
         for text in ("до пʼяти рядків", "що змінилося", "чи чекає щось від неї", "Потім відповідай"):
             self.assertIn(text, context)
+
+    def test_away_summary_names_task_changes_and_relevant_registry_sessions(self):
+        self.write(self.user("Review the report.", "previous", 3600))
+        with mock.patch.object(operations, "utc_now", return_value=store.iso(self.NOW - 7200)):
+            self.assertEqual(operations.task_new(self.topic, "Old draft")["code"], 0)
+        with mock.patch.object(operations, "utc_now", return_value=store.iso(self.NOW - 120)):
+            cancelled = operations.task_transition(self.topic, "task-1", "cancel",
+                                                   reason="Draft retired", authority="Topic owner")
+            self.assertEqual(cancelled["code"], 0, cancelled)
+            for number in range(4):
+                self.assertEqual(operations.task_new(self.topic, f"Report {number}")["code"], 0)
+        modified = self.NOW - 110
+        for brief in (self.topic / "records").glob("*/brief.md"):
+            os.utime(brief, (modified, modified))
+
+        for session_id, state, task, topic in (
+            ("worker", states.WORKING, "task-5", self.topic),
+            ("waiting", states.NEEDS_HUMAN, "task-2", self.topic),
+            ("stopped", states.INTERRUPTED, "task-3", self.topic),
+            ("foreign", states.WORKING, "task-6", self.tmp / "other"),
+        ):
+            record = states.new_record({"session_id": session_id, "task": task, "topic": str(topic)}, self.NOW - 60)
+            store.write(dict(record, state=state))
+
+        context = self.prompt("What changed?", "current")
+        for expected in ("task-1 — скасовано", "task-2 — готове до видачі", "ще 2",
+                         "task-5 (worker) — працює", "task-2 (waiting) — чекає людину",
+                         "task-3 (stopped) — хід перервано людиною"):
+            self.assertIn(expected, context)
+        self.assertNotIn("task-4 — готове", context)
+        self.assertNotIn("foreign", context)
+        self.assertNotIn('"нічого"', context)
+
+    def test_away_summary_says_when_no_changes_are_visible(self):
+        self.write(self.user("Review the report.", "previous", 3600))
+        with mock.patch.object(operations, "utc_now", return_value=store.iso(self.NOW - 7200)):
+            self.assertEqual(operations.task_new(self.topic, "Old draft")["code"], 0)
+        brief = self.topic / "records" / "task-1" / "brief.md"
+        with brief.open("a", encoding="utf-8") as output:
+            output.write("\nClarify the reader without changing the task state.\n")
+        edited = self.NOW - 120
+        os.utime(brief, (edited, edited))
+
+        context = self.prompt("What changed?", "current")
+        self.assertIn("У записах і реєстрі змін не видно", context)
+        self.assertNotIn("task-1", context)
 
     def test_excludes_only_the_current_occurrence_of_repeated_text_without_id(self):
         self.write(self.user("Є зміни?", "previous", 4200),

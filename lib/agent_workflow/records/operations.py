@@ -30,7 +30,7 @@ TRANSITIONS = {
 
 
 def utc_now():
-    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+    return datetime.now(timezone.utc).isoformat(timespec="milliseconds").replace("+00:00", "Z")
 
 
 def _template(name):
@@ -126,7 +126,9 @@ def task_new(root, title, owner=None, op_id=None, expect_rev=None):
         relative = "records/{}/brief.md".format(task_id)
         if snapshot.exists(relative):
             raise RecordError("ID {} уже зайнятий: нічого не записано.".format(task_id))
-        text = render_template(_template("brief"), _fields("brief", task_id + "-brief", responsible, "ready"), {
+        fields = _fields("brief", task_id + "-brief", responsible, "ready")
+        fields["created-at"] = utc_now()
+        text = render_template(_template("brief"), fields, {
             "<task-id>": task_id, "<topic-id і посилання>": "[{}](../../topic.md)".format(topic["header"]["id"]),
             "<тека теми>": "../..", "<тека виконавця та дозволені ресурси>": "work/{}/; інші ресурси не дозволені".format(task_id),
             "<єдиний шлях>": "records/{}/delivery.md".format(task_id),
