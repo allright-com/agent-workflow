@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 
 
 STATUSES = {
@@ -15,7 +16,37 @@ STATUSES = {
 }
 FIELDS = ("kind", "format", "id", "owner", "status")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
-FILLER = re.compile(r"<(?![^\s<>@]+@[\w-]+(?:\.[\w-]+)*>)[^<>\n]+>")
+RECORD_APOSTROPHES = str.maketrans(dict.fromkeys("'‘’ʼʻ`´′", "ʼ"))
+ANGLE_FIELD = re.compile(r"<[^<>\n]*>")
+MAIL_ATOM = r"[\w!#$%&'*+=?^`{|}~-]+"
+DOMAIN_LABEL = r"[^\W_](?:(?:[^\W_]|-)*[^\W_])?"
+MAIL_ADDRESS = re.compile(rf"<{MAIL_ATOM}(?:\.{MAIL_ATOM})*@(?:{DOMAIN_LABEL}\.)+(?=[^\W\d_]){DOMAIN_LABEL}>")
+SIGNER = re.compile(r"[^\W\d_][\w.'’ʼ-]*[^\S\r\n]+$")
+REPLY_MARKS = "….—–-_?\"'‘’“”„ʼʻ`´′«»"
+REPLY_PROMPTS = {"".join(prompt.split()) for prompt in ("її дослівні слова", "точні слова")}
+
+
+def normalize_record_name(value):
+    name = unicodedata.normalize("NFC", value).translate(RECORD_APOSTROPHES)
+    return re.sub(r" *: *", ":", " ".join(name.split()))
+
+
+def placeholders(text):
+    for match in ANGLE_FIELD.finditer(text):
+        if MAIL_ADDRESS.fullmatch(match[0]) and SIGNER.search(text[:match.start()]):
+            continue
+        yield match
+
+
+def without_unicode_formatting(value):
+    return "".join(char for char in value if unicodedata.category(char) != "Cf")
+
+
+def meaningful_human_reply(value):
+    """Check the reply for template filler while retaining the original quote."""
+    visible = without_unicode_formatting(value)
+    content = "".join(visible.casefold().split()).strip(REPLY_MARKS)
+    return bool(content and content not in REPLY_PROMPTS and not any(placeholders(visible)))
 
 
 class RecordError(Exception):
@@ -84,7 +115,7 @@ def check_document(text, kind=None, document_id=None):
     if "format" in header and header["format"] != "1":
         return result(2, "Невідома версія формату (format: {}); файл не змінено.".format(header["format"]))
     for key in FIELDS:
-        if not header.get(key) or FILLER.search(header[key]):
+        if not header.get(key) or any(placeholders(header[key])):
             return result(1, "Заповни поле шапки {}.".format(key))
     if header["kind"] not in STATUSES:
         return result(1, "Невідомий вид документа {}.".format(header["kind"]))

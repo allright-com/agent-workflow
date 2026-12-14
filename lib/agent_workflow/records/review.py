@@ -7,16 +7,14 @@ from datetime import datetime
 
 from ..paths import valid_task_id
 from .criteria import prose_lines
-from .documents import FILLER, RecordError, check_document, result
+from .documents import RecordError, check_document, meaningful_human_reply, normalize_record_name, placeholders, result
 
 KINDS = "Вид роботи за ревʼю"
 SUBJECT = "Предмет ревʼю"
 HUMAN_WORD = "Слово людини"
-REVIEW_FIELDS = {KINDS, SUBJECT, HUMAN_WORD}
-APOSTROPHES = str.maketrans("’'", "ʼʼ")
-FIELD = re.compile(r"^ {0,3}([^:]+):[ \t]*(.*)$")
+REVIEW_FIELDS = {KINDS, SUBJECT, HUMAN_WORD, "Ревʼю дослівно"}
+FIELD = re.compile(r"^ {0,3}([^\s:][^:]*):[ \t]*(.*)$")
 WORD = re.compile(r"«([^«»]+)»\s+\(([0-9]{2}\.[0-9]{2} [0-9]{2}:[0-9]{2})\)")
-EMPTY_WORD = re.compile(r"""[\s.…"'‘’“”„ʼ]+""")
 GITHUB_PULL = re.compile(r"https://github\.com/([a-z0-9-]+)/([a-z0-9_.-]+)/pull/([0-9]+)/?")
 SHORT_PULL = re.compile(r"([a-z0-9-]+)/([a-z0-9_.-]+)#([0-9]+)")
 INDEX_ENTRY = re.compile(r"^-[ \t]+\[.*<!-- agent-workflow:task:([^ ]+) -->[ \t]*$")
@@ -25,20 +23,20 @@ INDEX_ENTRY = re.compile(r"^-[ \t]+\[.*<!-- agent-workflow:task:([^ ]+) -->[ \t]
 def review_fields(text):
     fields = defaultdict(list)
     for _, line in prose_lines(text):
-        if (match := FIELD.fullmatch(line)) and (label := match[1].translate(APOSTROPHES)) in REVIEW_FIELDS:
+        if (match := FIELD.fullmatch(line)) and (label := normalize_record_name(match[1])) in REVIEW_FIELDS:
             fields[label].append(match[2].strip())
     return fields
 
 
 def review_subject(fields):
     kinds = fields[KINDS]
-    if not kinds or kinds == ["повторний прохід"] or kinds == ["звичайна робота"]:
+    if (not kinds and not fields[SUBJECT]) or kinds in (["повторний прохід"], ["звичайна робота"]):
         return None
     if kinds != ["виправлення"]:
         raise RecordError('Залиши один рядок "Вид роботи за ревʼю:" зі значенням "виправлення", '
                           '"повторний прохід" або "звичайна робота".')
     subjects = fields[SUBJECT]
-    if len(subjects) != 1 or not subjects[0] or subjects[0].startswith("—") or FILLER.search(subjects[0]):
+    if len(subjects) != 1 or not subjects[0] or subjects[0].startswith("—") or any(placeholders(subjects[0])):
         raise RecordError('Для виправлення заповни один рядок "Предмет ревʼю:" сталим посиланням або ID роботи.')
     value = subjects[0]
     pull = GITHUB_PULL.fullmatch(value.lower()) or SHORT_PULL.fullmatch(value.lower())
@@ -50,7 +48,7 @@ def review_subject(fields):
 
 def valid_human_word(values):
     match = WORD.fullmatch(values[0]) if len(values) == 1 else None
-    if not match or EMPTY_WORD.fullmatch(match[1]) or FILLER.search(match[1]):
+    if not match or not meaningful_human_reply(match[1]):
         return False
     try:
         datetime.strptime("2000." + match[2], "%Y.%d.%m %H:%M")

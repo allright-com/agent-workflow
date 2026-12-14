@@ -14,7 +14,7 @@ from agent_workflow.compact_words import Word, clip_recovery, human_word, recove
 from agent_workflow.hooks.handlers import pastes
 from agent_workflow.hooks.handlers.answer_first import prompt_source
 from agent_workflow.records.criteria import prose_lines
-from agent_workflow.records.documents import RecordError
+from agent_workflow.records.documents import RecordError, normalize_record_name, without_unicode_formatting
 from agent_workflow.records.storage import read_bytes
 
 EVENTS = ("PreCompact", "SessionStart")
@@ -26,9 +26,14 @@ SCAN_BYTES = 65536
 REVIEW_HEADING = "### Зауваження ревʼю"
 REVIEW_FIELDS = ("Джерело", "Загроза", "Межа обіцянки")
 CLOSURE_TOKEN = re.compile(r"\[[^\]]+\]\(([^)]*)\)|`([^`]*)`|([^\s`]+)")
-LINK_TARGET = re.compile(r"(?=[^\s<>]*\w)[^\s<>]+")
+LINK_TARGET = re.compile(r"(?!todo$)(?=[^\s<>]*\w)[^\s<>]+", re.I)
+OPEN_CLOSURE = re.compile(
+    r"(?<![\w./#-])(?:ще\s+ні|ні|н\s*/\s*д|немає|не\s+перевірено|так\s*/\s*ні)(?![\w/#-]|\.\w)"
+    r"|^[`\"«*_]*(?:[—–]|-(?=$|[\s.,;:!?`\"»*_(\[]))",
+    re.I,
+)
 CLOSURE_POINTER = re.compile(
-    r"[0-9a-f]{7,64}|https?://[^\s<>]+|"
+    r"[0-9a-f]{7,64}|https?://[^\s<>]+|#[\w.-]+|"
     r"(?=[\w./~ -]*[^\W\d_])"
     r"(?:/?(?:[\w.~ -]+/)+[\w. -]+|/[\w. -]+|[\w. -]+\.[^\W\d_][\w-]*)(?::[0-9]+|#[\w.-]+)?",
     re.I,
@@ -96,24 +101,31 @@ def saved_pastes(ctx, words):
 def review_sections(text: str):
     current = None
     for number, line in prose_lines(text):
-        if line.startswith("#"):
+        if line.lstrip().startswith("#"):
             if current is not None:
                 yield current
-            current = (number, {}) if line.rstrip() == REVIEW_HEADING else None
+            current = (number, {}) if normalize_record_name(line) == REVIEW_HEADING else None
         elif current is not None:
             label, separator, value = line.partition(":")
-            if separator and (label in REVIEW_FIELDS or label == "Закрито"):
-                current[1][label] = value.strip()
+            if separator:
+                if normalize_record_name(label) == "Закрито":
+                    current[1]["Закрито"] = value.strip()
+                elif label in REVIEW_FIELDS:
+                    current[1][label] = value.strip()
     if current is not None:
         yield current
 
 
 def has_closure_pointer(value: str) -> bool:
+    if OPEN_CLOSURE.search(without_unicode_formatting(value).strip()):
+        return False
     for link, code, plain in CLOSURE_TOKEN.findall(value):
         link = link.strip()
         if LINK_TARGET.fullmatch(link):
             return True
-        target = link.removeprefix("<").removesuffix(">") if link else (code or plain).strip().rstrip(".,;")
+        if link.startswith("<") and link.endswith(">"):
+            link = link[1:-1]
+        target = link or (code or plain).strip().rstrip(".,;")
         if CLOSURE_POINTER.fullmatch(target):
             return True
     return False

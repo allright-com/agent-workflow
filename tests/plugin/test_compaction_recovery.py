@@ -5,9 +5,11 @@ import shlex
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
+from itertools import product
 from unittest import mock
 
 from tests.plugin.helpers import IsolatedTestCase
+from tests.records.support import APOSTROPHES, COLON_SPACES
 
 from agent_workflow.hooks import coordinator
 
@@ -261,8 +263,8 @@ class RecoveryTest(CompactionCase):
 
     def test_review_closure_needs_an_evidence_pointer(self):
         for proof, open_review in (("ще ні", True), ("—", True), ("виправлено", True), ("2/3", True),
-                                   ("[доказ](<шлях>)", True), ("[доказ](...)", True),
-                                   ("[доказ](checks.md)", False), ("[акт](#рішення)", False),
+                                   ("[доказ](<шлях>)", True), ("[доказ](...)", True), ("[доказ](TODO)", True),
+                                   ("[доказ](checks.md)", False), ("[акт](#рішення)", False), ("[звіт](results)", False),
                                    ("[доказ](<check results.md>)", False),
                                    ("`logs/checks.txt:12`", False), ("коміт a1b2c3d", False),
                                    ("акт records/report-1/acceptance.md", False)):
@@ -270,6 +272,31 @@ class RecoveryTest(CompactionCase):
                 self.brief.write_text(finding("review.md", "duplicate rows", "one report", f"Закрито: {proof}"),
                                       encoding="utf-8")
                 self.assertEqual("duplicate rows" in self.compact(), open_review)
+
+    def test_open_review_survives_heading_and_closure_label_variants(self):
+        closed = finding("review.md", "stale count", "one report", "Закрито: [доказ](checks.md)")
+        for apostrophe, space in product(APOSTROPHES, COLON_SPACES):
+            with self.subTest(apostrophe=apostrophe, space=space):
+                opened = finding("review.md", "duplicate rows", "one report", f"Закрито{space}: ще ні")
+                opened = opened.replace("### Зауваження ревʼю", f"### Зауваження  рев{apostrophe}ю")
+                self.brief.write_text(closed + opened, encoding="utf-8")
+                restored = self.compact()
+                self.assertIn("duplicate rows", restored)
+                self.assertNotIn("stale count", restored)
+                self.assertNotIn("Відкритих зауважень ревʼю немає", restored)
+                self.brief.write_text(closed + opened.replace("ще ні", "`checks.md:3`"), encoding="utf-8")
+                self.assertIn("Відкритих зауважень ревʼю немає", self.compact())
+
+    def test_open_closure_status_wins_over_a_pointer(self):
+        for status in ("ще ні", "НІ", "н/д", "—", "–", "-", "немає", "не перевірено", "так/ні"):
+            for proof in (status, f"{status}, `logs/checks.txt:12`", f"{status} [доказ](checks.md)"):
+                with self.subTest(proof=proof):
+                    review = finding("review.md", "duplicate rows", "one report", f"Закрито: {proof}")
+                    self.brief.write_text(review, encoding="utf-8")
+                    self.assertIn("duplicate rows", self.compact())
+        review = finding("review.md", "duplicate rows", "one report", "Закрито: `checks.md` (ще ні)")
+        self.brief.write_text(review, encoding="utf-8")
+        self.assertIn("duplicate rows", self.compact())
 
     def test_after_compact_reports_when_the_last_review_finding_is_closed(self):
         closed = "Відкритих зауважень ревʼю немає"

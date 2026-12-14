@@ -12,11 +12,15 @@ from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
+from .records.documents import meaningful_human_reply, without_unicode_formatting
+
 HEADER = ("що", "живе", "у нас", "збіг")
+VERDICTS = {"так", "ні"}
 DIVIDER_CELL = re.compile(r":?-{3,}:?")
+TABLE_TOKEN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\|")
 FILE_NAME = re.compile(r"(?:~|/)?[\w./-]*LIVE_CHECK_[\w.-]+\.md")
 TIMESTAMP = r"[0-9]{1,2}\.[0-9]{2}(?:\.[0-9]{4})?[^\S\n]+[0-9]{1,2}:[0-9]{2}"
-SNAPSHOT_TIME = re.compile(rf"[^\S\n]*({TIMESTAMP})(?=[^\S\n]|$)")
+SNAPSHOT_TIME = re.compile(rf"[^\S\n]*({TIMESTAMP})(?=[\s,.]|$)")
 HUMAN_ACCEPTED = re.compile(
     rf"^Розбіжність прийня(?:в власник|ла людина):[^\S\n]*«(.+)»[^\S\n]*\(({TIMESTAMP})\)[^\S\n]*$"
 )
@@ -156,36 +160,52 @@ def scope_header(text):
 
 
 def table_cells(line):
-    return [cell.strip() for cell in line.strip().removeprefix("|").removesuffix("|").split("|")]
+    separators = [token.start() for token in TABLE_TOKEN.finditer(line) if not token[1]]
+    if not separators:
+        return []
+    cells = [line[left + 1:right].strip() for left, right in zip([-1, *separators], [*separators, len(line)])]
+    start = 1 if separators[0] == 0 else 0
+    end = -1 if separators[-1] == len(line) - 1 else None
+    return cells[start:end]
 
 
 def measurements_of(text):
-    lines = text.splitlines()
+    lines = [line.strip() for line in text.splitlines()]
+    rows = [[] if HUMAN_ACCEPTED.fullmatch(line) else table_cells(line) for line in lines]
+    dividers = {number for number, cells in enumerate(rows, 1)
+                if cells and all(DIVIDER_CELL.fullmatch(cell) for cell in cells)}
     mismatched, problems = [], []
     in_measurements = has_header = has_rows = False
+    other_columns = 0
     interrupted_at = None
-    for index, line in enumerate(lines):
-        number = index + 1
-        line = line.strip()
-        cells = table_cells(line)
-        if tuple(cell.lower() for cell in cells) == HEADER:
+    for number, (line, cells) in enumerate(zip(lines, rows), 1):
+        names = tuple(without_unicode_formatting(cell).strip().casefold() for cell in cells)
+        if names == HEADER:
             has_header = in_measurements = True
+            other_columns = 0
             interrupted_at = None
             continue
-        if not in_measurements:
+
+        verdict = names[-1] if names else ""
+        match_column = names[len(HEADER) - 1] if len(names) >= len(HEADER) else ""
+        has_verdict = verdict in VERDICTS or match_column in VERDICTS
+        divider = number in dividers
+        # A separate table needs named columns. A verdict cannot serve as its header.
+        if (names and all(names) and not divider and not has_verdict and match_column != HEADER[-1]
+                and number + 1 in dividers and len(rows[number]) == len(cells)):
+            in_measurements = False
+            other_columns = len(cells)
+        if other_columns and len(cells) == other_columns:
             continue
-        divider = "|" in line and all(DIVIDER_CELL.fullmatch(cell) for cell in cells)
-        verdict = cells[-1].lower()
-        has_verdict = verdict in ("так", "ні")
-        if not divider and (interrupted_at is not None or not has_verdict) and number < len(lines):
-            following = table_cells(lines[index + 1])
-            if ("|" in line and "|" in lines[index + 1] and len(following) == len(cells)
-                    and all(DIVIDER_CELL.fullmatch(cell) for cell in following)):
-                in_measurements = False
-                continue
-        looks_like_row = "|" in line and (line.startswith("|") or line.endswith("|") or has_verdict
-                                          or len(cells) >= len(HEADER))
-        if not looks_like_row or HUMAN_ACCEPTED.fullmatch(line):
+        other_columns = 0
+        if not in_measurements:
+            if has_verdict:
+                problems.append(f"Збіг поза таблицею вимірів у рядку {number}.")
+            continue
+
+        looks_like_row = cells and (line.startswith("|") or line.endswith("|") or has_verdict
+                                    or len(cells) >= len(HEADER))
+        if not looks_like_row:
             if interrupted_at is None:
                 interrupted_at = number
             continue
@@ -195,7 +215,7 @@ def measurements_of(text):
         if divider and len(cells) == len(HEADER):
             continue
         has_rows = True
-        if len(cells) != len(HEADER) or not has_verdict:
+        if len(cells) != len(HEADER) or verdict not in VERDICTS:
             problems.append(f'Вкажи чотири клітинки зі збігом "так" або "ні" в рядку {number}.')
         elif verdict == "ні":
             mismatched.append(cells[0])
@@ -235,7 +255,7 @@ def inspect(path):
     mismatched, table_problems = measurements_of(text)
     problems.extend(table_problems)
     decisions = sum(1 for line in text.splitlines() if (match := HUMAN_ACCEPTED.fullmatch(line))
-                    and match[1].strip() and valid_timestamp(match[2]))
+                    and meaningful_human_reply(match[1]) and valid_timestamp(match[2]))
     return LiveCheck(scope, problems, mismatched, decisions)
 
 
@@ -252,7 +272,7 @@ def prose_from_fences(text, retain_plain=True):
     keep = True
     for line in (text or "").splitlines(keepends=True):
         marker = re.match(r"^[ \t]*(`{3,}|~{3,})([^\r\n]*)", line)
-        if fence is None and marker:
+        if fence is None and marker and (marker[1][0] == "~" or "`" not in marker[2]):
             fence = marker.group(1)
             keep = retain_plain and marker.group(2).strip().casefold() in ("", "text")
             lines.append("\n")

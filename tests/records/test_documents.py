@@ -70,7 +70,8 @@ class DocumentTests(unittest.TestCase):
 
     def test_author_addresses_pass_but_placeholders_still_fail_task_checks(self):
         example = REPO / "examples/small-task"
-        author = 'Використай `git commit --author="Sample Author <sample+git@example.test>"`.\n'
+        author = ('Використай `git commit --author="Sample Author <sample+git@docs.example.test>"`.\n'
+                  'Підпис `Імʼя <редактор@пошта.укр>` теж має імʼя й адресу.\n')
         brief = (example / "brief.md").read_text(encoding="utf-8").replace(
             "## Що зробити\n\n", f"## Що зробити\n\n{author}\n", 1)
         delivery = (example / "delivery.md").read_text(encoding="utf-8").replace(
@@ -78,11 +79,21 @@ class DocumentTests(unittest.TestCase):
         self.assertEqual(check_brief(brief)["code"], 0)
         self.assertEqual(check_delivery(delivery, brief)["code"], 0)
 
-        filler = "\nОнови <шлях до файла> для автора.\n"
-        for checked in (check_brief(brief + filler), check_delivery(delivery + filler, brief)):
-            self.assertEqual(checked["code"], 1)
-            self.assertIn("<шлях до файла>", " ".join(checked["errors"]))
-            self.assertNotIn("<sample+git@example.test>", " ".join(checked["errors"]))
+        for placeholder in ("<шлях до файла>", "<registry:port/package@version>", "<...@ref>",
+                            "<...@example.test>", "<@example.test>", "<name@domain>",
+                            "<release:tag@example.test>", "<folder/name@example.test>",
+                            "<some name@example.test>", "<name@sub..example.test>", "<>"):
+            with self.subTest(placeholder=placeholder):
+                filler = f"\nЗапис автора {placeholder}.\n"
+                for checked in (check_brief(brief + filler), check_delivery(delivery + filler, brief)):
+                    self.assertEqual(checked["code"], 1)
+                    self.assertIn(placeholder, " ".join(checked["errors"]))
+                    self.assertNotIn("<sample+git@docs.example.test>", " ".join(checked["errors"]))
+        bare_address = "\n<sample+git@docs.example.test>\n"
+        self.assertEqual(check_brief(brief + bare_address)["code"], 1)
+        self.assertEqual(check_delivery(delivery + bare_address, brief)["code"], 1)
+        after_inline_code = "\n```приклад``` з підказкою.\nВстав <доказ>.\n"
+        self.assertEqual(check_brief(brief + after_inline_code)["code"], 1)
 
     def test_zero_expectation_requires_positive_control(self):
         text = (REPO / "examples/small-task/brief.md").read_text(encoding="utf-8")

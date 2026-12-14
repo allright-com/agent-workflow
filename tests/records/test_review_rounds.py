@@ -4,14 +4,16 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from itertools import product
 
 from tests.plugin.helpers import IsolatedTestCase, ROOT
 from tests.plugin.test_commands import FakeClaude, call
 from tests.plugin.test_coordinator import run
-from tests.records.support import fill_brief, write_delivery
+from tests.records.support import APOSTROPHES, COLON_SPACES, fill_brief, placeholder_replies, write_delivery
 
 from agent_workflow import records
 from agent_workflow.hooks import coordinator
+from agent_workflow.records import review
 
 
 class ReviewRoundsTest(IsolatedTestCase):
@@ -83,25 +85,65 @@ class ReviewRoundsTest(IsolatedTestCase):
         self.assertEqual(cancelled["code"], 0, cancelled)
         self.assertEqual(self.command("check", "report-7")["code"], 0)
         self.assertEqual(self.command("check", "report-5")["code"], 0)
-        self.assertEqual(self.command("check", "report-6")["code"], 0)
+        self.assertIn("Вид роботи за ревʼю:", self.command("check", "report-6")["message"])
         self.assertEqual(self.command("check", "report-4")["code"], 0)
 
     def test_apostrophes_are_equivalent_only_in_field_names(self):
         subject = "розділ-обʼєм"
-        for number, apostrophe in enumerate(("ʼ", "’", "'"), 1):
+        for number, apostrophe in enumerate(("‘", "ʻ", "`"), 1):
             self.brief(number, subject, apostrophe=apostrophe)
         fourth = self.brief(4, subject)
         source = fourth.read_text(encoding="utf-8")
-        for apostrophe in ("ʼ", "’", "'"):
-            with self.subTest(apostrophe=apostrophe):
-                fourth.write_text(source.replace("ревʼю:", f"рев{apostrophe}ю:"), encoding="utf-8")
-                check = self.command("check", "report-4")
+        for apostrophe, space in product(APOSTROPHES, COLON_SPACES):
+            with self.subTest(apostrophe=apostrophe, space=space):
+                variant = source.replace("ревʼю:", f"рев{apostrophe}ю{space}:  ")
+                fourth.write_text(variant, encoding="utf-8")
+                check = records.task_review_check(self.topic, "report-4")
                 self.assertEqual(check["code"], 1, check)
                 self.assertIn("report-1, report-2, report-3", check["message"])
+                decision = f"\nСлово  людини{space}:  «так» (14.02 10:15)\n"
+                fourth.write_text(variant + decision, encoding="utf-8")
+                self.assertEqual(records.task_review_check(self.topic, "report-4")["code"], 0)
         for literal in ("розділ-об’єм", "розділ-об'єм", "Розділ-обʼєм"):
             with self.subTest(literal=literal):
                 fourth.write_text(source.replace(subject, literal), encoding="utf-8")
                 self.assertEqual(self.command("check", "report-4")["code"], 0)
+
+    def test_verbatim_review_uses_normalized_field_names_and_literal_values(self):
+        quote = "«Рядок  з U+200B\u200b і `'`»"
+        for apostrophe, space in product(APOSTROPHES, COLON_SPACES):
+            with self.subTest(apostrophe=apostrophe, space=space):
+                text = f"Рев{apostrophe}ю  дослівно{space}:  {quote}\n"
+                self.assertEqual(review.review_fields(text)["Ревʼю дослівно"], [quote])
+
+    def test_subject_without_recognized_kind_is_refused_at_every_entry_point(self):
+        claude = FakeClaude(self.tmp / "fakebin")
+        self.addCleanup(claude.restore)
+        brief = self.brief(1, "sample", kind=None)
+        (self.topic / "work" / "report-1").mkdir(parents=True)
+        write_delivery(self.topic, "report-1")
+        source = brief.read_text(encoding="utf-8")
+        for kind in ("", "\nВид роботи за ревю: виправлення\n", "\nВид роботи за ревʼю: невідомо\n"):
+            with self.subTest(kind=kind):
+                ready = (source + kind).replace("Предмет ревʼю:", "Предмет  рев‘ю :")
+                brief.write_text(ready, encoding="utf-8")
+                for action in ("check", "start", "submit"):
+                    outcome = self.command(action, "report-1")
+                    self.assertEqual(outcome["code"], 1, outcome)
+                    self.assertIn("Вид роботи за ревʼю:", outcome["message"])
+                for launcher in ("start", "spawn"):
+                    code, out, err = call([launcher, "executor", "--task", "report-1", "--dry-run"], cwd=self.topic)
+                    self.assertEqual((code, out), (1, ""), err)
+                    self.assertIn("Вид роботи за ревʼю:", err)
+                self.assertEqual(brief.read_text(encoding="utf-8"), ready)
+                submitted = ready.replace('status: "ready"', 'status: "submitted"')
+                brief.write_text(submitted, encoding="utf-8")
+                outcome = self.command("accept", "report-1", "--evidence", "Звірено")
+                self.assertEqual(outcome["code"], 1, outcome)
+                self.assertIn("Вид роботи за ревʼю:", outcome["message"])
+                self.assertEqual(brief.read_text(encoding="utf-8"), submitted)
+                self.assertFalse((brief.parent / "history").exists())
+                self.assertFalse((brief.parent / "acceptance.md").exists())
 
     def test_placeholder_with_a_valid_time_is_not_a_human_word(self):
         for number in (1, 2, 3):
@@ -113,6 +155,27 @@ class ReviewRoundsTest(IsolatedTestCase):
                 fourth.write_text(source + f"\nСлово людини: {quote} (14.02 10:15)\n", encoding="utf-8")
                 check = self.command("check", "report-4")
                 self.assertEqual(check["code"], 0 if quote == '«Змінюємо…»' else 1, check)
+
+    def test_placeholder_replies_do_not_open_a_fourth_round(self):
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        fourth = self.brief(4, "sample")
+        old_brief = self.brief(5, None, kind=None)
+        source = fourth.read_text(encoding="utf-8")
+        for words in placeholder_replies():
+            with self.subTest(words=words):
+                fourth.write_text(source + f"\nСлово людини: «{words}» (14.02 10:15)\n", encoding="utf-8")
+                check = records.task_review_check(self.topic, "report-4")
+                self.assertEqual(check["code"], 1, check)
+                self.assertIn("три кола виправлень", check["message"])
+        for words in ("ОК", "так", "+", "Зміни  спосіб\u200b"):
+            with self.subTest(words=words):
+                text = source + f"\nСлово людини: «{words}» (14.02 10:15)\n"
+                fourth.write_text(text, encoding="utf-8")
+                self.assertEqual(self.command("check", "report-4")["code"], 0)
+                self.assertEqual(fourth.read_text(encoding="utf-8"), text)
+        self.assertEqual(self.command("check", "report-5")["code"], 0)
+        self.assertNotIn("Предмет ревʼю:", old_brief.read_text(encoding="utf-8"))
 
     def test_submit_checks_the_review_limit_even_without_start(self):
         for number in (1, 2, 3):

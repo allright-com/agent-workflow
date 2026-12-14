@@ -4,9 +4,11 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+from itertools import product
 
 from tests.live_checks import ACCEPTANCE, GOOD
 from tests.plugin.helpers import IsolatedTestCase, ROOT
+from tests.records.support import placeholder_replies
 
 from agent_workflow import live_check
 
@@ -96,8 +98,17 @@ class LiveCheckDocumentTest(IsolatedTestCase):
                 self.assertEqual(checked.returncode, 1, checked.stdout)
                 self.assertIn("Рядків рішення — 0", checked.stdout)
 
+    def test_snapshot_time_allows_whitespace_comma_or_period_before_details(self):
+        for suffix in (" UTC", ", Київ", ". Знято з API"):
+            with self.subTest(suffix=suffix):
+                self.path.write_text(GOOD.replace("30.10 10:15", "30.10 10:15" + suffix), encoding="utf-8")
+                checked = self.command(self.path)
+                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+        self.path.write_text(GOOD.replace("30.10 10:15", "30.10 10:150, Київ"), encoding="utf-8")
+        self.assertEqual(self.command(self.path).returncode, 1)
+
     def test_short_nonempty_decision_with_a_leap_day_is_accepted(self):
-        for words, stamp in (("ОК", "29.02 00:00"), ("+", "29.02.2024 23:59"),
+        for words, stamp in (("ОК", "29.02 00:00"), ("так", "29.02 10:00"), ("+", "29.02.2024 23:59"),
                              ("Лишається «A | B | C | D»", "29.02.2024 23:59")):
             with self.subTest(words=words, stamp=stamp):
                 decision = ACCEPTANCE.replace("Цю розбіжність приймаю", words).replace("30.10 10:20", stamp)
@@ -105,6 +116,18 @@ class LiveCheckDocumentTest(IsolatedTestCase):
                 self.path.write_text(text, encoding="utf-8")
                 checked = self.command(self.path)
                 self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+                self.assertEqual(self.path.read_text(encoding="utf-8"), text)
+
+    def test_placeholder_replies_leave_a_mismatch_unresolved(self):
+        for words in placeholder_replies():
+            with self.subTest(words=words):
+                decision = ACCEPTANCE.replace("Цю розбіжність приймаю", words)
+                text = GOOD.replace("| так |", "| ні |") + decision
+                self.path.write_text(text, encoding="utf-8")
+                check = live_check.inspect(self.path)
+                self.assertEqual(check.errors, [])
+                self.assertEqual(check.decisions, 0)
+                self.assertIn('зі збігом "ні"', check.readiness_errors()[0])
 
     def test_each_mismatch_needs_its_own_decision(self):
         text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 8 | 9 | ні |\n\n"
@@ -143,6 +166,45 @@ class LiveCheckDocumentTest(IsolatedTestCase):
                 checked = self.command("--form", self.path, "--json")
                 self.assertEqual(checked.returncode, 1, checked.stdout)
                 self.assertIn(f"рядку {number}", json.loads(checked.stdout)["errors"][0])
+
+    def test_blank_and_verdict_rows_cannot_start_an_unrelated_table(self):
+        divider = "|---|---|---|---|\n"
+        for edges, gap, verdict in product((("|", "|"), ("|", ""), ("", "|"), ("", "")),
+                                           ("", "\n", "Примітка\n"), ("так", "ні")):
+            row = f"{edges[0]} залишок | 2 | 3 | {verdict} {edges[1]}\n"
+            for header in (f"{edges[0]}   |   |   |   {edges[1]}\n", "| \u200b | \u2060 | \ufeff | \u200d |\n", "\n" + row):
+                with self.subTest(edges=edges, gap=gap, header=header, verdict=verdict):
+                    self.path.write_text(GOOD + gap + header + divider + row, encoding="utf-8")
+                    self.assertRegex("\n".join(live_check.inspect(self.path).errors), r"рядку [0-9]+")
+
+    def test_verdict_outside_measurements_reports_its_line_in_both_modes(self):
+        other = "джерело | час | версія | статус\n---|---|---|---\nAPI | 8 | 9 | ні\n"
+        before, header, measurements = GOOD.partition("| що | живе | у нас | збіг |\n")
+        for verdict in ("ні", "так"):
+            row = f"решта | 2 | 3 | {verdict}\n"
+            for prefix, suffix in ((before, header + measurements), (GOOD + other + "\nПримітка\n", "")):
+                number = prefix.count("\n") + 1
+                for mode in ((), ("--form",)):
+                    with self.subTest(verdict=verdict, prefix=prefix, mode=mode):
+                        self.path.write_text(prefix + row + suffix, encoding="utf-8")
+                        checked = self.command(*mode, self.path, "--json")
+                        self.assertEqual(checked.returncode, 1, checked.stdout + checked.stderr)
+                        errors = json.loads(checked.stdout)["errors"]
+                        self.assertIn(f"рядку {number}", "\n".join(errors))
+
+    def test_inline_code_pipes_preserve_prose_and_measurement_cells(self):
+        for ticks in ("`", "``", "```"):
+            code = f"{ticks}cat input | sort | uniq | wc -l{ticks}"
+            for suffix in (f"\nДля перевірки використано {code}.\n", f"\n{code}\n",
+                           f"{code} | 2 | 2 | так\n", "\n~~~md\n| приклад | 2 | 3 | ні |\n~~~\n"):
+                with self.subTest(suffix=suffix):
+                    self.path.write_text(GOOD + suffix, encoding="utf-8")
+                    checked = self.command(self.path)
+                    self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.path.write_text(GOOD + f"{code} | 2 | 3 | ні\n", encoding="utf-8")
+            checked = self.command(self.path, "--form", "--json")
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            self.assertEqual(json.loads(checked.stdout)["mismatched"], [code])
 
     def test_researcher_form_reports_pending_mismatches_and_checks_document_shape(self):
         text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 8 | 9 | ні |\n\n" + ACCEPTANCE

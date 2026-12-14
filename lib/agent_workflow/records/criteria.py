@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 from ..words import plural
-from .documents import FILLER, RecordError, check_document, check_sections, lower_first, result, sections
+from .documents import RecordError, check_document, check_sections, lower_first, placeholders, result, sections
 from .storage import list_names, open_file, read_bytes
 
 
@@ -115,11 +115,12 @@ def prose_lines(text):
     for number, line in enumerate(text.splitlines(), 1):
         marker = re.match(r"^\s*(`{3,}|~{3,})(.*)$", line)
         if marker:
-            if fence is None:
+            if fence is None and (marker[1][0] == "~" or "`" not in marker[2]):
                 fence = marker[1]
-            elif marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
+                continue
+            if fence and marker[1][0] == fence[0] and len(marker[1]) >= len(fence) and not marker[2].strip():
                 fence = None
-            continue
+                continue
         if fence is None:
             yield number, line
 
@@ -148,8 +149,7 @@ def matches(numeric, actual):
 
 def filler_error(text):
     """Names the lines where placeholders remain, so the writer does not hunt for them."""
-    found = [(number, match.group(0)) for number, line in prose_lines(text)
-             for match in FILLER.finditer(line)]
+    found = [(number, match[0]) for number, line in prose_lines(text) for match in placeholders(line)]
     if not found:
         return None
     shown = "; ".join("рядок {} — {}".format(number, value) for number, value in found[:3])

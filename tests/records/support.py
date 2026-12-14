@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sys
+from itertools import product
 from pathlib import Path
 
 
@@ -13,6 +14,16 @@ from agent_workflow.records.documents import check_document, render_template
 
 REPO = Path(__file__).resolve().parents[2]
 RUNNER = Path(__file__).with_name("runner.py")
+APOSTROPHES = "'‘’ʼʻ`´′"
+COLON_SPACES = ("", " ", "  ", "\t")
+
+
+def placeholder_replies():
+    invisible = ("", "\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad")
+    placeholders = ("", " … ", "...", "—", "–", "-", "_", "?", '“”', "_ . ? —",
+                    "<її дослівні слова>", "її дослівні слова", "<точні слова>", "точні слова", "<>")
+    for mark, placeholder in product(invisible, placeholders):
+        yield mark + mark.join(placeholder) + mark
 
 
 def fill_brief(root, task_id):

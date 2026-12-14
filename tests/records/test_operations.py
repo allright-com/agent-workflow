@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from agent_workflow.records import (doc_check, revision, state_new, state_path, task_check,
                                     task_new, task_transition, topic_init, topic_status)
 from agent_workflow.records import operations, storage
-from agent_workflow.records.documents import FILLER, replace_fields
+from agent_workflow.records.documents import placeholders, replace_fields
 from agent_workflow.records.storage import discover_topic
 from support import REPO, RUNNER, fill_brief, write_delivery
 
@@ -80,7 +80,7 @@ class OperationTests(unittest.TestCase):
         templates = self.copy_templates()
         path = templates / "acceptance.md"
         original = path.read_text(encoding="utf-8")
-        keys = FILLER.findall(original.split("---", 2)[2])
+        keys = [match[0] for match in placeholders(original.split("---", 2)[2])]
         self.assertEqual(len(keys), 15)
         for key in keys:
             with self.subTest(key=key):
@@ -130,15 +130,15 @@ class OperationTests(unittest.TestCase):
         for key in ("<task-id>", "<topic-id і посилання>", "<тека теми>",
                     "<тека виконавця та дозволені ресурси>", "<єдиний шлях>"):
             self.assertNotIn(key, initial)
-        self.assertTrue(FILLER.search(initial))
+        self.assertTrue(any(placeholders(initial)))
         fill_brief(self.root, task_id)
         write_delivery(self.root, task_id)
         self.assertEqual(task_transition(self.root, task_id, "submit")["code"], 0)
         accepted = task_transition(self.root, task_id, "accept", evidence="Перевірено заповнювачі")
         self.assertEqual(accepted["code"], 0, accepted)
-        self.assertIsNone(FILLER.search(brief.read_text(encoding="utf-8")))
+        self.assertFalse(any(placeholders(brief.read_text(encoding="utf-8"))))
         act = brief.with_name("acceptance.md")
-        self.assertIsNone(FILLER.search(act.read_text(encoding="utf-8")))
+        self.assertFalse(any(placeholders(act.read_text(encoding="utf-8"))))
         self.assertIn("Готовності для людей акт не доводить", act.read_text(encoding="utf-8"))
         self.assertEqual(state_new(self.root)["code"], 0)
         state = self.root / "records/state/session.md"
@@ -353,7 +353,7 @@ class OperationTests(unittest.TestCase):
         self.assertEqual(doc_check([self.root / "records" / task_id / "brief.md", self.root / "records" / task_id / "acceptance.md"])["code"], 0)
         # Every template placeholder of the act must have its fill in operations, or it would stay in the record.
         for act in [self.root / "records" / task_id / "acceptance.md", *history.glob("*-acceptance.md")]:
-            self.assertEqual(FILLER.findall(act.read_text(encoding="utf-8")), [], act.name)
+            self.assertFalse(any(placeholders(act.read_text(encoding="utf-8"))), act.name)
 
     def test_accept_rejects_changes_after_submission(self):
         for name in ("brief", "delivery"):
