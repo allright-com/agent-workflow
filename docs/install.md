@@ -199,14 +199,16 @@ Checking for updates for plugin "agent-workflow@agent-workflow"…
      [кроками встановлення](app.md#15-cowork). Якщо доступна версія 0.4.0, встанови її. Якщо версії немає або її
      не видно, скористайся шляхом для ZIP плагіна.
    - **Плагін із ZIP у Cowork.** Спершу збережи окремо власні копії `SKILL.md` навичок `verify-result` і `work-journal`.
-     Візьми `kit/` із ZIP репозиторію за тегом `agent-workflow--v0.4.0` і звір поле `version` у
-     `kit/.claude-plugin/plugin.json`. Там має бути `0.4.0`. Перенеси в нові файли `kit/skills/` свої зміни
-     й запакуй вміст `kit/`. Звір у своєму застосунку, чи можна завантажити цей ZIP на сторінці "Plugins" за
+     Візьми ZIP зі [списку тегів](https://github.com/allright-com/agent-workflow/tags). Натисни "zip" біля тегу
+     `agent-workflow--v0.4.0` й розпакуй архів. Звір поле `version` у `kit/.claude-plugin/plugin.json`. Коли значення
+     дорівнює `0.4.0`, перенеси свої зміни в нові файли `kit/skills/` й запакуй вміст `kit/`.
+     Звір у своєму застосунку, чи можна завантажити цей ZIP на сторінці "Plugins" за
      [кроками встановлення](app.md#15-cowork). Цей шлях наживо не перевіряли.
    - **Копія `starter/` або ZIP репозиторію.** Спершу збережи окремо власні копії `SKILL.md` навичок `verify-result` і
-     `work-journal`. [Завантаж ZIP](app.md#5-як-дістати-папку-стартер-без-git) за тегом `agent-workflow--v0.4.0`.
-     У своїй робочій теці заміни ці два файли в `.claude/skills/` копіями з нового `starter/` і перенеси
-     свої зміни зі збережених копій.
+     `work-journal`. [Завантаж ZIP](https://github.com/allright-com/agent-workflow/tags) біля тегу `agent-workflow--v0.4.0` й
+     розпакуй архів. У корені розпакованого репозиторію звір поле `version` у `.claude-plugin/plugin.json`. Коли значення
+     дорівнює `0.4.0`, заміни два файли в `.claude/skills/` своєї робочої теки копіями з нового `starter/` і
+     перенеси свої зміни зі збережених копій.
 3. Перезапусти Claude. Для повного плагіна виконай `agent-workflow doctor` і звір [ліміт менеджера](plugin.md#спершу-відповідь-userpromptsubmit-pretooluse)
    (типово 5 хвилин, `0` вимикає), [дозволи MCP](plugin.md#дії-конекторів-pretooluse-mcp),
    [`commit_author`](plugin.md#атрибуція-комітів-pretooluse-bash) і [моделі `spawn`](plugin.md#spawn)

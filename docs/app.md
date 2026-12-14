@@ -140,15 +140,18 @@ Microsoft станом на 04.12.2026
 і три навички. Навичка зберігає інструкцію для однієї дії, і Claude бере її, коли просиш про цю дію. Папка лежить у
 репозиторії на GitHub, а завантажити її можна без акаунта GitHub.
 
-1. Відкрий https://github.com/allright-com/agent-workflow.
-2. Над списком файлів натисни зелену кнопку «Code» на сторінці GitHub (це не вкладка «Code» у застосунку Claude),
-   потім «Download ZIP»
-   ([довідка GitHub](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives)).
+1. Відкрий [список тегів на GitHub](https://github.com/allright-com/agent-workflow/tags). Тег `agent-workflow--v<версія>`
+   позначає конкретний випуск. Для першого встановлення вибери тег найновішого випуску. Для оновлення вибери тег із
+   номером версії, на яку переходиш.
+2. Натисни "zip" біля вибраного тегу
+   ([довідка GitHub](https://docs.github.com/en/repositories/working-with-files/using-files/downloading-source-code-archives#downloading-source-code-archives-from-a-tag)).
 3. У «Завантаженнях» клацни архів правою кнопкою миші й вибери пункт розпакування: «Extract All…» в англійській
    Windows, в українській — імовірно «Видобути все…»
    ([довідка Microsoft](https://support.microsoft.com/uk-ua/windows/zip-and-unzip-files-8d28fa72-f2f9-712f-67df-f80cf89fd4e5)).
-4. Відкрий розпаковану папку `agent-workflow-main`. На Windows у ній буде ще одна з тією самою назвою: відкрий і її, там
-   лежить папка `starter`.
+4. Відкрий розпаковану папку, у якій лежить `starter`. Якщо розпакування створило ще одну папку з тією самою назвою,
+   відкрий її. Відкрий у звичайному текстовому редакторі `.claude-plugin/plugin.json` поруч із `starter`. Якщо теки
+   `.claude-plugin` не видно, увімкни показ прихованих файлів. Значення поля `version` має збігатися з номером вибраного тегу.
+   Якщо бачиш іншу версію, повернися до списку тегів і завантаж потрібний ZIP.
 5. Скопіюй `starter`, наприклад, у «Документи» й перейменуй за назвою справи: «Ранкова перевірка звернень».
 
 | що в папці | навіщо |
