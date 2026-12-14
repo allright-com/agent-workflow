@@ -149,7 +149,8 @@ def matches(numeric, actual):
 
 def filler_error(text):
     """Names the lines where placeholders remain, so the writer does not hunt for them."""
-    found = [(number, match[0]) for number, line in prose_lines(text) for match in placeholders(line)]
+    found = [(number, match[0]) for number, line in prose_lines(text)
+             for match in placeholders(line, allow_signature=True)]
     if not found:
         return None
     shown = "; ".join("рядок {} — {}".format(number, value) for number, value in found[:3])

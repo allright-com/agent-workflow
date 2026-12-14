@@ -68,6 +68,8 @@ class ReviewRoundsTest(IsolatedTestCase):
                 self.assertEqual(self.command("check", "report-10")["code"], 1)
         fourth.write_text(base + "\n" + decision, encoding="utf-8")
         self.assertEqual(self.command("check", "report-10")["code"], 0)
+        fourth.write_text(base + "\n" + decision.replace("Слово людини", "Слово власника"), encoding="utf-8")
+        self.assertEqual(self.command("check", "report-10")["code"], 0)
 
     def test_cancellation_other_subjects_and_non_fixes_leave_the_slot_available(self):
         subject = "sample-report"
@@ -76,7 +78,7 @@ class ReviewRoundsTest(IsolatedTestCase):
         self.brief(3, subject)
         self.brief(4, "another-report")
         self.brief(5, subject, "повторний прохід")
-        self.brief(6, subject, None)
+        self.brief(6, "another-report", None)
         self.brief(7, subject)
 
         refused = self.command("check", "report-7")
@@ -114,7 +116,84 @@ class ReviewRoundsTest(IsolatedTestCase):
         for apostrophe, space in product(APOSTROPHES, COLON_SPACES):
             with self.subTest(apostrophe=apostrophe, space=space):
                 text = f"Рев{apostrophe}ю  дослівно{space}:  {quote}\n"
-                self.assertEqual(review.review_fields(text)["Ревʼю дослівно"], [quote])
+                self.assertEqual(review.review_fields(text)["Ревʼю дослівно"][0].value, quote)
+
+    def assert_review_refusal_at_entry_points(self, brief, text, *diagnostics):
+        task = brief.parent.name
+        commands = (["task", "check", task], ["task", "start", task],
+                    ["start", "executor", "--task", task, "--dry-run"],
+                    ["spawn", "executor", "--task", task, "--dry-run"],
+                    ["task", "submit", task], ["task", "accept", task, "--evidence", "Звірено"])
+        for command in commands:
+            with self.subTest(command=command):
+                before = text if command[1] != "accept" else text.replace('status: "ready"', 'status: "submitted"')
+                brief.write_text(before, encoding="utf-8")
+                code, out, err = call(command, cwd=self.topic)
+                self.assertEqual(code, 1, out + err)
+                for diagnostic in diagnostics:
+                    self.assertIn(diagnostic.casefold(), (out + err).casefold())
+                self.assertEqual(brief.read_text(encoding="utf-8"), before)
+                self.assertFalse((brief.parent / "history").exists())
+                self.assertFalse((brief.parent / "acceptance.md").exists())
+
+    def test_every_formatted_review_field_is_rejected_with_its_line_and_plain_form(self):
+        fields = {"Вид роботи за ревʼю": "звичайна робота", "Предмет ревʼю": "sample", "PR": "team/reports#8",
+                  "Ревʼю дослівно": "«Звіт повторює рядок»", "Розбір зауваження": "review.md",
+                  "Слово людини": "«ОК» (14.02 10:15)", "Слово власника": "«ОК» (14.02 10:15)"}
+        styles = ("{}:", "**{}**:", "**{}:**", "*{}*:", "_{}_:")
+        brief = self.brief(1, None, kind=None)
+        base = brief.read_text(encoding="utf-8") + "\n"
+        number = len(base.splitlines()) + 1
+        for (name, value), marker, style, indent in product(fields.items(), ("", "- ", "* ", "+ ", "1. "),
+                                                            styles, ("", " ", "\u00a0", "\t")):
+            if not (marker or indent) and style == "{}:":
+                continue
+            line = f"{indent}{marker}{style.format(name)} {value}"
+            with self.subTest(line=line):
+                brief.write_text(base + line + "\n", encoding="utf-8")
+                check = records.task_review_check(self.topic, "report-1")
+                self.assertEqual(check["code"], 1, check)
+                self.assertIn("Не розпізнано", check["message"])
+                self.assertIn(f'поле "{name}:" у рядку {number}', check["message"])
+                self.assertIn(f"`{name}: ", check["message"])
+
+    def test_formatted_review_fields_cannot_turn_the_fourth_fix_into_an_ordinary_task(self):
+        self.addCleanup(FakeClaude(self.tmp / "fakebin").restore)
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        brief = self.brief(4, None, kind=None)
+        (self.topic / "work" / "report-4").mkdir(parents=True)
+        write_delivery(self.topic, "report-4")
+        base = brief.read_text(encoding="utf-8") + "\n"
+        for first, second in (("- Вид роботи за ревʼю: виправлення", "- Предмет ревʼю: sample"),
+                              ("\u00a0Вид роботи за ревʼю: виправлення", "\t**Предмет ревʼю:** sample")):
+            with self.subTest(first=first, second=second):
+                self.assert_review_refusal_at_entry_points(brief, base + first + "\n" + second + "\n",
+                                                           "Не розпізнано", f"рядку {len(base.splitlines()) + 1}")
+
+    def test_invalid_kind_in_a_prior_brief_for_this_subject_stops_the_count(self):
+        self.addCleanup(FakeClaude(self.tmp / "fakebin").restore)
+        self.brief(1, "Samples/Notes#08")
+        self.brief(2, "https://github.com/samples/notes/pull/8")
+        prior = self.brief(3, "samples/notes.git#8")
+        brief = self.brief(4, "samples/notes#8")
+        (self.topic / "work" / "report-4").mkdir(parents=True)
+        write_delivery(self.topic, "report-4")
+        base = brief.read_text(encoding="utf-8")
+        previous = prior.read_text(encoding="utf-8")
+        original = "Вид роботи за ревʼю: виправлення"
+        number = previous.splitlines().index(original) + 1
+        for kind in ("Вид роботи за ревʼю: невідомо", "- **Вид роботи за ревʼю:** виправлення",
+                     "Вид роботи за ревю: виправлення"):
+            with self.subTest(kind=kind):
+                prior.write_text(previous.replace(original, kind), encoding="utf-8")
+                self.assert_review_refusal_at_entry_points(brief, base, "records/report-3/brief.md",
+                                                           "Не розпізнано", f"рядку {number}")
+        prior.write_text(previous, encoding="utf-8")
+        brief.write_text(base + "\nСлово людини: «ОК» (14.02 10:15)\n", encoding="utf-8")
+        self.assertEqual(self.command("submit", "report-4")["status"], "submitted")
+        self.assertEqual(self.command("accept", "report-4", "--evidence", "Звірено")["status"], "closed")
+        self.assertTrue((brief.parent / "acceptance.md").is_file())
 
     def test_subject_without_recognized_kind_is_refused_at_every_entry_point(self):
         claude = FakeClaude(self.tmp / "fakebin")
@@ -168,7 +247,8 @@ class ReviewRoundsTest(IsolatedTestCase):
                 check = records.task_review_check(self.topic, "report-4")
                 self.assertEqual(check["code"], 1, check)
                 self.assertIn("три кола виправлень", check["message"])
-        for words in ("ОК", "так", "+", "Зміни  спосіб\u200b"):
+                self.assertIn(f'Не розпізнано "Слово людини:" у рядку {len(source.splitlines()) + 2}', check["message"])
+        for words in ("ОК", "так", "+", "Зміни  спосіб\u200b", "(уточнення) 3", "ОК\u034f\ufe0f"):
             with self.subTest(words=words):
                 text = source + f"\nСлово людини: «{words}» (14.02 10:15)\n"
                 fourth.write_text(text, encoding="utf-8")

@@ -6,7 +6,7 @@ import subprocess
 import sys
 from itertools import product
 
-from tests.live_checks import ACCEPTANCE, GOOD
+from tests.live_checks import ACCEPTANCE, GOOD, ambiguous_table_headers
 from tests.plugin.helpers import IsolatedTestCase, ROOT
 from tests.records.support import placeholder_replies
 
@@ -109,6 +109,7 @@ class LiveCheckDocumentTest(IsolatedTestCase):
 
     def test_short_nonempty_decision_with_a_leap_day_is_accepted(self):
         for words, stamp in (("ОК", "29.02 00:00"), ("так", "29.02 10:00"), ("+", "29.02.2024 23:59"),
+                             ("ОК\ufe0f", "29.02 10:00"), ("[примітка] ３", "29.02 10:00"),
                              ("Лишається «A | B | C | D»", "29.02.2024 23:59")):
             with self.subTest(words=words, stamp=stamp):
                 decision = ACCEPTANCE.replace("Цю розбіжність приймаю", words).replace("30.10 10:20", stamp)
@@ -125,9 +126,13 @@ class LiveCheckDocumentTest(IsolatedTestCase):
                 text = GOOD.replace("| так |", "| ні |") + decision
                 self.path.write_text(text, encoding="utf-8")
                 check = live_check.inspect(self.path)
+                self.assertEqual(self.path.read_text(encoding="utf-8"), text)
                 self.assertEqual(check.errors, [])
                 self.assertEqual(check.decisions, 0)
-                self.assertIn('зі збігом "ні"', check.readiness_errors()[0])
+                self.assertEqual(check.mismatched, ["кількість записів до й після"])
+                if words:
+                    self.assertIn(f"Не розпізнано рішення людини в рядку {len(GOOD.splitlines()) + 1}",
+                                  "\n".join(check.readiness_errors()))
 
     def test_each_mismatch_needs_its_own_decision(self):
         text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 8 | 9 | ні |\n\n"
@@ -220,18 +225,59 @@ class LiveCheckDocumentTest(IsolatedTestCase):
         self.path.write_text(text.replace("Живе джерело:", "Джерело:"), encoding="utf-8")
         self.assertEqual(self.command("--form", self.path).returncode, 1)
 
-    def test_following_measurement_tables_count_and_other_tables_do_not(self):
-        other = "| джерело | час | версія | статус |\n|---|---|---|---|\n| API | 8 | 9 | ні |\n"
-        table = "що | живе | у нас | збіг\n---|---|---|---\nдругий вимір | 8 | 9 | ні\n"
+    def test_other_tables_without_a_verdict_leave_the_measurements_intact(self):
+        other = "| джерело | час | версія | статус |\n|---|---|---|---|\n| API | 8 | 9 | зібрано |\n"
         for gap in ("", "\n"):
             with self.subTest(gap=gap):
-                text = GOOD + gap + other
+                self.path.write_text(GOOD + gap + other, encoding="utf-8")
+                self.assertEqual(self.command(self.path).returncode, 0)
+
+    def test_ambiguous_tables_cannot_hide_a_verdict(self):
+        divider = "|---|---|---|---|\n"
+        for header, verdict in product(ambiguous_table_headers(), ("так", "ні")):
+            with self.subTest(header=header, verdict=verdict):
+                self.path.write_text(GOOD + "\n" + header + divider + f"| залишок | 2 | 3 | {verdict} |\n",
+                                     encoding="utf-8")
+                check = live_check.inspect(self.path)
+                diagnostics = "\n".join(check.readiness_errors())
+                self.assertIn("Не розпізнано", diagnostics)
+                self.assertIn(f"рядку {len(GOOD.splitlines()) + 4}", diagnostics)
+                self.assertEqual(check.mismatched, ["залишок"] if verdict == "ні" else [])
+
+    def test_ambiguous_header_is_a_finding_in_form_and_a_refusal_in_strict_mode(self):
+        for prefix in (GOOD, GOOD.split("| що |")[0]):
+            with self.subTest(prefix=prefix):
+                number = len(prefix.splitlines()) + 1
+                self.path.write_text(prefix + "| що | живе | у нас | **збіг** |\n"
+                                     "|---|---|---|---|\n| залишок | 2 | 3 | ні |\n" + ACCEPTANCE, encoding="utf-8")
+                strict = self.command(self.path, "--json")
+                form = self.command("--form", self.path, "--json")
+                self.assertEqual(strict.returncode, 1, strict.stdout)
+                self.assertEqual(form.returncode, 0, form.stdout)
+                self.assertEqual(json.loads(form.stdout)["mismatched"], ["залишок"])
+                for process, key in ((strict, "errors"), (form, "findings")):
+                    self.assertIn(f"Не розпізнано шапку таблиці в рядку {number}",
+                                  "\n".join(json.loads(process.stdout)[key]))
+
+    def test_moved_match_column_still_reports_its_no(self):
+        text = GOOD + "| джерело | час | `збіг` | статус |\n|---|---|---|---|\n| запізнення | 8 | ні | відкрите |\n"
+        self.path.write_text(text, encoding="utf-8")
+        check = live_check.inspect(self.path)
+        self.assertEqual(check.mismatched, ["запізнення"])
+        self.assertIn(f"Не розпізнано рядок зі збігом у рядку {len(text.splitlines())}",
+                      "\n".join(check.readiness_errors()))
+
+    def test_escaped_pipes_in_prose_cells_are_literal(self):
+        cases = ((r"ліворуч \| праворуч", "ліворуч | праворуч"), (r"\| на початку", "| на початку"),
+                 (r"у кінці \|", "у кінці |"), (r"`код | рядок` та \| текст", "`код | рядок` та | текст"),
+                 (r"три риски \\\| текст", r"три риски \\| текст"), (r"дві риски \\", r"дві риски \\"))
+        for cell, expected in cases:
+            with self.subTest(cell=cell):
+                text = GOOD + f"{cell}| 2 | 3 | ні\n" + ACCEPTANCE
                 self.path.write_text(text, encoding="utf-8")
-                self.assertEqual(self.command(self.path).returncode, 0)
-                self.path.write_text(text + gap + table, encoding="utf-8")
-                self.assertEqual(self.command(self.path).returncode, 1)
-                self.path.write_text(text + gap + table + "\n" + ACCEPTANCE, encoding="utf-8")
-                self.assertEqual(self.command(self.path).returncode, 0)
+                check = live_check.inspect(self.path)
+                self.assertEqual(check.mismatched, [expected])
+                self.assertEqual(check.readiness_errors(), [])
 
     def test_form_outputs_every_mismatched_measurement(self):
         names = [f"вимір-{index:02d}" for index in range(1, 46)]

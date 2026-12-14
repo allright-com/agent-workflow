@@ -24,6 +24,13 @@ def placeholder_replies():
                     "<її дослівні слова>", "її дослівні слова", "<точні слова>", "точні слова", "<>")
     for mark, placeholder in product(invisible, placeholders):
         yield mark + mark.join(placeholder) + mark
+    brackets = (("", ""), ("[", "]"), ("(", ")"), ("{", "}"), ("（", "）"), ("[(", ")]"))
+    for (left, right), words, punctuation, mark, selector in product(
+            brackets, ("", "…", "⋯", "...", "А", "42"), ("", "!?—"),
+            ("", "\u034f", "\u0301"), ("", "\ufe0f", "\U000e0100")):
+        if left or words not in ("А", "42"):
+            yield punctuation + mark + left + words + selector + right
+    yield from ("+\ufe0f", "+\u200b", "її дослівні слова\u034f")
 
 
 def fill_brief(root, task_id):

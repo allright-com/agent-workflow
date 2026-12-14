@@ -17,11 +17,13 @@ STATUSES = {
 FIELDS = ("kind", "format", "id", "owner", "status")
 IDENTIFIER = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\Z")
 RECORD_APOSTROPHES = str.maketrans(dict.fromkeys("'‘’ʼʻ`´′", "ʼ"))
+LIST_MARKER = re.compile(r"(?:[-*+>]|[0-9]+[.)])[^\S\r\n]+")
 ANGLE_FIELD = re.compile(r"<[^<>\n]*>")
 MAIL_ATOM = r"[\w!#$%&'*+=?^`{|}~-]+"
 DOMAIN_LABEL = r"[^\W_](?:(?:[^\W_]|-)*[^\W_])?"
-MAIL_ADDRESS = re.compile(rf"<{MAIL_ATOM}(?:\.{MAIL_ATOM})*@(?:{DOMAIN_LABEL}\.)+(?=[^\W\d_]){DOMAIN_LABEL}>")
-SIGNER = re.compile(r"[^\W\d_][\w.'’ʼ-]*[^\S\r\n]+$")
+MAIL_ADDRESS = rf"<{MAIL_ATOM}(?:\.{MAIL_ATOM})*@(?:{DOMAIN_LABEL}\.)+(?=[^\W\d_]){DOMAIN_LABEL}>"
+SIGNER = r"[^\W\d_][\w.'’ʼ-]*"
+SIGNATURE = re.compile(rf"(?:Автор|Співавтор):[ \t]+{SIGNER}(?:[ \t]+{SIGNER})*[ \t]+{MAIL_ADDRESS}[ \t]*")
 REPLY_MARKS = "….—–-_?\"'‘’“”„ʼʻ`´′«»"
 REPLY_PROMPTS = {"".join(prompt.split()) for prompt in ("її дослівні слова", "точні слова")}
 
@@ -31,11 +33,17 @@ def normalize_record_name(value):
     return re.sub(r" *: *", ":", " ".join(name.split()))
 
 
-def placeholders(text):
-    for match in ANGLE_FIELD.finditer(text):
-        if MAIL_ADDRESS.fullmatch(match[0]) and SIGNER.search(text[:match.start()]):
-            continue
-        yield match
+def undecorated_record_name(value):
+    """Recognize the name of a malformed field for diagnostics."""
+    value = value.lstrip()
+    while (marker := LIST_MARKER.match(value)):
+        value = value[marker.end():]
+    return normalize_record_name(re.sub(r"[*_`]", "", value))
+
+
+def placeholders(text, *, allow_signature=False):
+    if not (allow_signature and SIGNATURE.fullmatch(text)):
+        yield from ANGLE_FIELD.finditer(text)
 
 
 def without_unicode_formatting(value):
@@ -44,9 +52,23 @@ def without_unicode_formatting(value):
 
 def meaningful_human_reply(value):
     """Check the reply for template filler while retaining the original quote."""
+    if value.strip() == "+":
+        return True
     visible = without_unicode_formatting(value)
-    content = "".join(visible.casefold().split()).strip(REPLY_MARKS)
-    return bool(content and content not in REPLY_PROMPTS and not any(placeholders(visible)))
+    content = "".join(char for char in visible.casefold() if not char.isspace()
+                      and not unicodedata.category(char).startswith("M")).strip(REPLY_MARKS)
+    if content in REPLY_PROMPTS or any(placeholders(visible)):
+        return False
+    depth = 0
+    for char in visible:
+        category = unicodedata.category(char)
+        if category == "Ps":
+            depth += 1
+        elif category == "Pe":
+            depth = max(0, depth - 1)
+        elif depth == 0 and category[0] in "LN" and char not in REPLY_MARKS:
+            return True
+    return False
 
 
 class RecordError(Exception):

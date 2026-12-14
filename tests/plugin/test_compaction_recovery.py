@@ -324,8 +324,8 @@ class RecoveryTest(CompactionCase):
         self.assertNotIn("example only", restored)
         self.assertNotIn("duplicate rows", self.compact(source="resume"))
 
-        with self.brief.open("a", encoding="utf-8") as stream:
-            stream.write("Закрито: [доказ сортування](checks.md)\n")
+        resolved = empty.replace("Закрито:   ", "Закрито: [доказ сортування](checks.md)")
+        self.brief.write_text(kept + fenced + closed + resolved, encoding="utf-8")
         restored = self.compact()
         self.assertIn("duplicate rows", restored)
         self.assertNotIn("wrong order", restored)
@@ -333,23 +333,26 @@ class RecoveryTest(CompactionCase):
         self.assertNotIn("duplicate rows", self.compact())
 
     def test_review_closure_needs_an_evidence_pointer(self):
+        (self.brief.parent / "checks.txt").write_text("3\n", encoding="utf-8")
+        (self.brief.parent / "check results.txt").write_text("3\n", encoding="utf-8")
         for proof, open_review in (("ще ні", True), ("—", True), ("виправлено", True), ("2/3", True),
                                    ("[доказ](<шлях>)", True), ("[доказ](...)", True), ("[доказ](TODO)", True),
                                    ("[доказ](checks.md)", False), ("[акт](#рішення)", False), ("[звіт](results)", False),
-                                   ("[доказ](<check results.md>)", False),
-                                   ("`logs/checks.txt:12`", False), ("коміт a1b2c3d", False),
-                                   ("акт records/report-1/acceptance.md", False)):
+                                   ("[доказ](<check results.md>)", False), ("`check results.txt`", False),
+                                   ("`checks.txt:1`", False), ("checks.txt", False), ("checks.md", True),
+                                   ("a1b2c3d", True), ("коміт a1b2c3d", True), ("акт checks.txt", True)):
             with self.subTest(proof=proof):
                 self.brief.write_text(finding("review.md", "duplicate rows", "one report", f"Закрито: {proof}"),
                                       encoding="utf-8")
                 self.assertEqual("duplicate rows" in self.compact(), open_review)
 
     def test_open_review_survives_heading_and_closure_label_variants(self):
+        (self.brief.parent / "checks.md").write_text("доказ\n", encoding="utf-8")
         closed = finding("review.md", "stale count", "one report", "Закрито: [доказ](checks.md)")
-        for apostrophe, space in product(APOSTROPHES, COLON_SPACES):
-            with self.subTest(apostrophe=apostrophe, space=space):
+        for apostrophe, space, ending in product(APOSTROPHES, COLON_SPACES, ("", " ###", " #", ":")):
+            with self.subTest(apostrophe=apostrophe, space=space, ending=ending):
                 opened = finding("review.md", "duplicate rows", "one report", f"Закрито{space}: ще ні")
-                opened = opened.replace("### Зауваження ревʼю", f"### Зауваження  рев{apostrophe}ю")
+                opened = opened.replace("### Зауваження ревʼю", f"### Зауваження  рев{apostrophe}ю{ending}")
                 self.brief.write_text(closed + opened, encoding="utf-8")
                 restored = self.compact()
                 self.assertIn("duplicate rows", restored)
@@ -359,8 +362,11 @@ class RecoveryTest(CompactionCase):
                 self.assertIn("Відкритих зауважень ревʼю немає", self.compact())
 
     def test_open_closure_status_wins_over_a_pointer(self):
-        for status in ("ще ні", "НІ", "н/д", "—", "–", "-", "немає", "не перевірено", "так/ні"):
-            for proof in (status, f"{status}, `logs/checks.txt:12`", f"{status} [доказ](checks.md)"):
+        (self.brief.parent / "checks.md").write_text("доказ\n", encoding="utf-8")
+        for status in ("ще ні", "НІ", "н/д", "—", "–", "-", "немає", "не перевірено", "так/ні",
+                       "ще не закрито", "не закрито", "відкрито", "не пройшло"):
+            for proof in (status, f"{status}, checks.md", f"checks.md — {status}",
+                          f"{status} [доказ](checks.md)", f"[{status}](checks.md)"):
                 with self.subTest(proof=proof):
                     review = finding("review.md", "duplicate rows", "one report", f"Закрито: {proof}")
                     self.brief.write_text(review, encoding="utf-8")
@@ -368,6 +374,20 @@ class RecoveryTest(CompactionCase):
         review = finding("review.md", "duplicate rows", "one report", "Закрито: `checks.md` (ще ні)")
         self.brief.write_text(review, encoding="utf-8")
         self.assertIn("duplicate rows", self.compact())
+
+    def test_only_one_plain_closure_field_can_close_a_finding(self):
+        correct = "Закрито: [доказ](checks.md)"
+        cases = ((f"- {correct}", 5), (f"\u00a0{correct}", 5), (f"\t{correct}", 5),
+                 (correct.replace("Закрито:", "**Закрито:**"), 5),
+                 (f"Закрито: ще ні\n{correct}", 6), (f"{correct}\n- Закрито: ще ні", 6),
+                 (f"{correct}\n{correct}", 6))
+        for closure, number in cases:
+            with self.subTest(closure=closure):
+                self.brief.write_text(finding("review.md", "duplicate rows", "one report", closure), encoding="utf-8")
+                restored = self.compact()
+                self.assertIn("duplicate rows", restored)
+                self.assertIn(f'Не розпізнано "Закрито:" у рядку {number}', restored)
+                self.assertNotIn("Відкритих зауважень ревʼю немає", restored)
 
     def test_after_compact_reports_when_the_last_review_finding_is_closed(self):
         closed = "Відкритих зауважень ревʼю немає"

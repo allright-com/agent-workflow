@@ -14,7 +14,8 @@ from agent_workflow.compact_words import Word, clip_recovery, human_word, recove
 from agent_workflow.hooks.handlers import pastes
 from agent_workflow.hooks.handlers.answer_first import prompt_source
 from agent_workflow.records.criteria import prose_lines
-from agent_workflow.records.documents import RecordError, normalize_record_name, without_unicode_formatting
+from agent_workflow.records.documents import (RecordError, normalize_record_name, undecorated_record_name,
+                                             without_unicode_formatting)
 from agent_workflow.records.storage import read_bytes
 
 EVENTS = ("PreCompact", "SessionStart")
@@ -23,19 +24,16 @@ KIND = "advisory"
 
 STATE_LIMIT = 3000
 SCAN_BYTES = 65536
-REVIEW_HEADING = "### Зауваження ревʼю"
+HEADING = re.compile(r"^[ \t]{0,3}(#{1,6})[ \t]+(.*)$")
+REVIEW_HEADING = re.compile(r"Зауваження ревʼю(?: [0-9]+)?:?")
 REVIEW_FIELDS = ("Джерело", "Загроза", "Межа обіцянки")
-CLOSURE_TOKEN = re.compile(r"\[[^\]]+\]\(([^)]*)\)|`([^`]*)`|([^\s`]+)")
-LINK_TARGET = re.compile(r"(?!todo$)(?=[^\s<>]*\w)[^\s<>]+", re.I)
+CLOSURE_LINK = re.compile(r"\[([^\[\]]+)\]\((<[^<>]+>|[^\s<>()]+)\)")
+CLOSURE_PATH = re.compile(r"`([^`<>]+)`|([^\s`<>]+)")
+PATH_POSITION = re.compile(r"(?::[0-9]+|#[\w.-]+)$")
 OPEN_CLOSURE = re.compile(
-    r"(?<![\w./#-])(?:ще\s+ні|ні|н\s*/\s*д|немає|не\s+перевірено|так\s*/\s*ні)(?![\w/#-]|\.\w)"
+    r"(?<![\w./#-])(?:ні|н\s*/\s*д|немає|не\s+(?:перевірено|закрито|пройшло)|"
+    r"незакрито|відкрито|так\s*/\s*ні|todo|pending)(?![\w/#-]|\.\w)"
     r"|^[`\"«*_]*(?:[—–]|-(?=$|[\s.,;:!?`\"»*_(\[]))",
-    re.I,
-)
-CLOSURE_POINTER = re.compile(
-    r"[0-9a-f]{7,64}|https?://[^\s<>]+|#[\w.-]+|"
-    r"(?=[\w./~ -]*[^\W\d_])"
-    r"(?:/?(?:[\w.~ -]+/)+[\w. -]+|/[\w. -]+|[\w. -]+\.[^\W\d_][\w-]*)(?::[0-9]+|#[\w.-]+)?",
     re.I,
 )
 FIELD_LIMIT = 180
@@ -101,34 +99,40 @@ def saved_pastes(ctx, words):
 def review_sections(text: str):
     current = None
     for number, line in prose_lines(text):
-        if line.lstrip().startswith("#"):
+        if heading := HEADING.fullmatch(line):
             if current is not None:
                 yield current
-            current = (number, {}) if normalize_record_name(line) == REVIEW_HEADING else None
+            title = normalize_record_name(re.sub(r"[ \t]+#+[ \t]*$", "", heading[2]))
+            current = (number, {}, []) if heading[1] == "###" and REVIEW_HEADING.fullmatch(title) else None
         elif current is not None:
             label, separator, value = line.partition(":")
-            if separator:
-                if normalize_record_name(label) == "Закрито":
-                    current[1]["Закрито"] = value.strip()
-                elif label in REVIEW_FIELDS:
-                    current[1][label] = value.strip()
+            name = normalize_record_name(label)
+            if undecorated_record_name(label) == "Закрито":
+                exact = separator and not label[0].isspace() and name == "Закрито"
+                current[2].append((number, value.strip() if exact else None))
+            elif separator and name in REVIEW_FIELDS:
+                current[1][name] = value.strip()
     if current is not None:
         yield current
 
 
-def has_closure_pointer(value: str) -> bool:
-    if OPEN_CLOSURE.search(without_unicode_formatting(value).strip()):
+def has_closure_pointer(value: Optional[str], directory: Path) -> bool:
+    if not value or OPEN_CLOSURE.search(without_unicode_formatting(value)):
         return False
-    for link, code, plain in CLOSURE_TOKEN.findall(value):
-        link = link.strip()
-        if LINK_TARGET.fullmatch(link):
-            return True
-        if link.startswith("<") and link.endswith(">"):
-            link = link[1:-1]
-        target = link or (code or plain).strip().rstrip(".,;")
-        if CLOSURE_POINTER.fullmatch(target):
-            return True
-    return False
+    if link := CLOSURE_LINK.fullmatch(value):
+        label, target = link.groups()
+        if target.startswith("<"):
+            target = target[1:-1]
+            if not any(char in target for char in "/.#"):
+                return False
+        return any(char.isalnum() for char in label) and any(char.isalnum() for char in target)
+    path = CLOSURE_PATH.fullmatch(value)
+    if not path:
+        return False
+    try:
+        return (directory / PATH_POSITION.sub("", path[1] or path[2])).is_file()
+    except (OSError, ValueError):
+        return False
 
 
 def scan_reviews(topic: Path):
@@ -144,8 +148,8 @@ def scan_reviews(topic: Path):
         except (OSError, UnicodeError, RecordError):
             incomplete = True
             continue
-        for number, fields in review_sections(body):
-            if has_closure_pointer(fields.get("Закрито", "")):
+        for number, fields, closures in review_sections(body):
+            if len(closures) == 1 and has_closure_pointer(closures[0][1], brief.parent):
                 has_closed = True
                 continue
             details = []
@@ -154,6 +158,9 @@ def scan_reviews(topic: Path):
                 if len(value) > FIELD_LIMIT:
                     value = value[:FIELD_LIMIT - 1].rstrip() + "…"
                 details.append(f"{label}: {value}")
+            if closures and (len(closures) > 1 or closures[0][1] != "ще ні"):
+                details.append(f'Не розпізнано "Закрито:" у рядку {closures[-1][0]}. '
+                               'Запиши `Закрито: ще ні` або вкажи один доказ, наприклад `Закрито: [доказ](checks.md)`.')
             reviews.append((f"{brief.relative_to(topic)}:{number}", " · ".join(details)))
     return reviews, has_closed and not incomplete
 

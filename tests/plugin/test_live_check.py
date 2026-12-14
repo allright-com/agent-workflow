@@ -5,7 +5,7 @@ import io
 import json
 from unittest import mock
 
-from tests.live_checks import ACCEPTANCE, GOOD
+from tests.live_checks import ACCEPTANCE, GOOD, ambiguous_table_headers
 from tests.plugin.helpers import IsolatedTestCase
 from tests.plugin.test_transcript import final, user_prompt
 
@@ -84,6 +84,22 @@ class ReadinessStopTest(IsolatedTestCase):
         self.assertIsNotNone(self.stop(claim))
         self.path.write_text(text + ACCEPTANCE, encoding="utf-8")
         self.assertIsNone(self.stop(claim))
+
+    def test_ambiguous_tables_and_bracketed_replies_do_not_cover_a_claim(self):
+        claim = "Стенд atlas готовий на dev. Доказ `LIVE_CHECK_stand.md`."
+        for header in ambiguous_table_headers():
+            with self.subTest(header=header):
+                self.path.write_text(GOOD + header + "|---|---|---|---|\n| залишок | 2 | 3 | ні |\n",
+                                     encoding="utf-8")
+                answer = self.stop(claim)
+                self.assertIsNotNone(answer)
+                self.assertIn("звірки з живим", answer["hookSpecificOutput"]["additionalContext"])
+        for words, covered in (("[…]", False), ("(так)", False), ("\u034f\ufe0f", False),
+                               ("ОК", True), ("так", True), ("+", True)):
+            with self.subTest(words=words):
+                text = GOOD.replace("| так |", "| ні |") + ACCEPTANCE.replace("Цю розбіжність приймаю", words)
+                self.path.write_text(text, encoding="utf-8")
+                self.assertEqual(self.stop(claim) is None, covered)
 
     def test_cited_subject_kind_uses_strict_form_and_literal_coordinates(self):
         good = GOOD.replace("стенд atlas", "панель atlas").replace(

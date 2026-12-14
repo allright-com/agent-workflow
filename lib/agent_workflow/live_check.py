@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -15,14 +15,17 @@ from typing import Optional
 from .records.documents import meaningful_human_reply, without_unicode_formatting
 
 HEADER = ("що", "живе", "у нас", "збіг")
+HEADER_EXAMPLE = "| " + " | ".join(HEADER) + " |"
+LABEL_MARKS = str.maketrans("", "", "*_`?:")
+MATCH_LABEL = re.compile(r"збіг(?:\s*\(?так\s*/\s*ні\)?)?")
 VERDICTS = {"так", "ні"}
 DIVIDER_CELL = re.compile(r":?-{3,}:?")
-TABLE_TOKEN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\|")
+TABLE_TOKEN = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)|\\[\\|`]|\|")
 FILE_NAME = re.compile(r"(?:~|/)?[\w./-]*LIVE_CHECK_[\w.-]+\.md")
 TIMESTAMP = r"[0-9]{1,2}\.[0-9]{2}(?:\.[0-9]{4})?[^\S\n]+[0-9]{1,2}:[0-9]{2}"
 SNAPSHOT_TIME = re.compile(rf"[^\S\n]*({TIMESTAMP})(?=[\s,.]|$)")
 HUMAN_ACCEPTED = re.compile(
-    rf"^Розбіжність прийня(?:в власник|ла людина):[^\S\n]*«(.+)»[^\S\n]*\(({TIMESTAMP})\)[^\S\n]*$"
+    rf"^Розбіжність прийня(?:в власник|ла людина):[^\S\n]*«(.*)»[^\S\n]*\(({TIMESTAMP})\)[^\S\n]*$"
 )
 UNCHECKED = re.compile(r"(?i)на\s+живому\s+не\s+звірен|не\s+звірен\w*\s+з\s+живим|звірки\s+з\s+живим\s+(?:ще\s+)?немає")
 READY = re.compile(
@@ -94,6 +97,7 @@ class LiveCheck:
     errors: list[str]
     mismatched: list[str]
     decisions: int = 0
+    findings: list[str] = field(default_factory=list)
 
     def decision_problem(self, *, diagnostic_file=None):
         count = len(self.mismatched)
@@ -109,11 +113,11 @@ class LiveCheck:
 
     def readiness_errors(self, *, diagnostic_file=None):
         if self.errors:
-            return self.errors
+            return self.errors + self.findings
         problem = self.decision_problem(diagnostic_file=diagnostic_file)
         if problem is None:
-            return []
-        return [problem + ' Для кожного "ні" потрібен окремий рядок рішення людини.']
+            return self.findings
+        return self.findings + [problem + ' Для кожного "ні" потрібен окремий рядок рішення людини.']
 
 
 def normalized(value):
@@ -160,13 +164,30 @@ def scope_header(text):
 
 
 def table_cells(line):
-    separators = [token.start() for token in TABLE_TOKEN.finditer(line) if not token[1]]
-    if not separators:
+    cells, parts = [], []
+    offset = 0
+    last_separator = -1
+    for token in TABLE_TOKEN.finditer(line):
+        if token[0] not in ("|", r"\|"):
+            continue
+        parts.append(line[offset:token.start()])
+        offset = token.end()
+        if token[0] == r"\|":
+            parts.append("|")
+            continue
+        cells.append("".join(parts).strip())
+        parts.clear()
+        last_separator = token.start()
+    if last_separator < 0:
         return []
-    cells = [line[left + 1:right].strip() for left, right in zip([-1, *separators], [*separators, len(line)])]
-    start = 1 if separators[0] == 0 else 0
-    end = -1 if separators[-1] == len(line) - 1 else None
+    cells.append(("".join(parts) + line[offset:]).strip())
+    start = 1 if line.startswith("|") else 0
+    end = -1 if last_separator == len(line) - 1 else None
     return cells[start:end]
+
+
+def table_label(value):
+    return " ".join(value.translate(LABEL_MARKS).split())
 
 
 def measurements_of(text):
@@ -174,33 +195,54 @@ def measurements_of(text):
     rows = [[] if HUMAN_ACCEPTED.fullmatch(line) else table_cells(line) for line in lines]
     dividers = {number for number, cells in enumerate(rows, 1)
                 if cells and all(DIVIDER_CELL.fullmatch(cell) for cell in cells)}
-    mismatched, problems = [], []
+    mismatched, problems, findings = [], [], []
     in_measurements = has_header = has_rows = False
-    other_columns = 0
+    unrecognized_header = False
+    other_header = ()
     interrupted_at = None
     for number, (line, cells) in enumerate(zip(lines, rows), 1):
         names = tuple(without_unicode_formatting(cell).strip().casefold() for cell in cells)
-        if names == HEADER:
+        if tuple(cells) == HEADER and not has_header:
             has_header = in_measurements = True
-            other_columns = 0
+            other_header = ()
             interrupted_at = None
             continue
 
         verdict = names[-1] if names else ""
-        match_column = names[len(HEADER) - 1] if len(names) >= len(HEADER) else ""
-        has_verdict = verdict in VERDICTS or match_column in VERDICTS
+        labels = tuple(table_label(name) for name in names)
+        match_positions = {len(labels) - 1, len(HEADER) - 1}
+        match_positions.update(index for index, name in enumerate(other_header) if MATCH_LABEL.fullmatch(name))
+        match_values = {labels[index] for index in match_positions if 0 <= index < len(labels)}
+        has_verdict = bool(VERDICTS & match_values)
         divider = number in dividers
-        # A separate table needs named columns. A verdict cannot serve as its header.
-        if (names and all(names) and not divider and not has_verdict and match_column != HEADER[-1]
-                and number + 1 in dividers and len(rows[number]) == len(cells)):
+        starts_table = number + 1 in dividers and len(rows[number]) == len(cells)
+        has_match_label = any(MATCH_LABEL.fullmatch(label) for label in labels)
+        dash_header = starts_table and any(labels) and all(not label.strip("—–- ") for label in labels)
+        looks_like_header = starts_table or (not has_verdict and (len(labels) >= len(HEADER) or line.startswith("|")))
+        if labels == HEADER or dash_header or (has_match_label and looks_like_header):
+            findings.append(f"Не розпізнано шапку таблиці в рядку {number}. Залиши одну шапку `{HEADER_EXAMPLE}`.")
+            unrecognized_header = True
             in_measurements = False
-            other_columns = len(cells)
-        if other_columns and len(cells) == other_columns:
+            other_header = labels
             continue
-        other_columns = 0
+        # A separate table needs named columns. A verdict cannot serve as its header.
+        if all(labels) and not divider and not has_verdict and starts_table:
+            in_measurements = False
+            other_header = labels
+        if other_header and len(cells) == len(other_header):
+            if has_verdict:
+                findings.append(f"Не розпізнано рядок зі збігом у рядку {number}. "
+                                f"Перенеси вимір у таблицю `{HEADER_EXAMPLE}`.")
+                if "ні" in match_values:
+                    mismatched.append(cells[0])
+            continue
+        other_header = ()
         if not in_measurements:
             if has_verdict:
-                problems.append(f"Збіг поза таблицею вимірів у рядку {number}.")
+                if "ні" in match_values:
+                    mismatched.append(cells[0])
+                problems.append(f"Не розпізнано збіг поза таблицею вимірів у рядку {number}. "
+                                f"Перенеси вимір у таблицю `{HEADER_EXAMPLE}`.")
             continue
 
         looks_like_row = cells and (line.startswith("|") or line.endswith("|") or has_verdict
@@ -219,11 +261,11 @@ def measurements_of(text):
             problems.append(f'Вкажи чотири клітинки зі збігом "так" або "ні" в рядку {number}.')
         elif verdict == "ні":
             mismatched.append(cells[0])
-    if not has_header:
-        problems.append("Додай таблицю із заголовком | що | живе | у нас | збіг |.")
-    elif not has_rows:
+    if not has_header and not unrecognized_header:
+        problems.append(f"Додай таблицю із заголовком {HEADER_EXAMPLE}.")
+    elif has_header and not has_rows:
         problems.append("Додай до таблиці принаймні один рядок виміру.")
-    return mismatched, problems
+    return mismatched, problems, findings
 
 
 def valid_timestamp(value):
@@ -252,11 +294,18 @@ def inspect(path):
     if not snapshots or not all((stamp := SNAPSHOT_TIME.match(value)) and valid_timestamp(stamp[1])
                                 for value in snapshots):
         problems.append('Заповни рядок "Знято:" календарною датою й часом у форматі ДД.ММ ГГ:ХХ.')
-    mismatched, table_problems = measurements_of(text)
+    mismatched, table_problems, findings = measurements_of(text)
     problems.extend(table_problems)
-    decisions = sum(1 for line in text.splitlines() if (match := HUMAN_ACCEPTED.fullmatch(line))
-                    and meaningful_human_reply(match[1]) and valid_timestamp(match[2]))
-    return LiveCheck(scope, problems, mismatched, decisions)
+    decisions = 0
+    for number, line in enumerate(text.splitlines(), 1):
+        if match := HUMAN_ACCEPTED.fullmatch(line):
+            if meaningful_human_reply(match[1]) and valid_timestamp(match[2]):
+                decisions += 1
+            else:
+                findings.append(f"Не розпізнано рішення людини в рядку {number}. "
+                                "Запиши дослівну відповідь і час, наприклад "
+                                "`Розбіжність прийняла людина: «ОК» (30.10 10:20)`.")
+    return LiveCheck(scope, problems, mismatched, decisions, findings)
 
 
 def validate(path):

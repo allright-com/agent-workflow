@@ -40,14 +40,20 @@ def run(args):
             return output(args, result(2, "Шлях документа має лишатися в обраній темі: {}.".format(exc)))
     if is_live:
         check = live_check.inspect(files[0])
-        problems = check.errors if args.form else check.readiness_errors()
+        if args.form:
+            findings = check.findings.copy()
+            if check.decisions < len(check.mismatched):
+                findings.append(check.decision_problem())
+            if check.errors:
+                return output(args, result(1, "Перевірку звірки з живим не пройдено.", errors=check.errors,
+                                           findings=findings, mismatched=check.mismatched))
+            message = ("Форму звірки перевірено. Внеси знахідки до здачі." if check.findings
+                       else "Форма прийнятна для здачі вимірів.")
+            return output(args, result(0, message, findings=findings,
+                                       mismatched=check.mismatched))
+        problems = check.readiness_errors()
         if problems:
             return output(args, result(1, "Перевірку звірки з живим не пройдено.", errors=problems))
-        if args.form:
-            problem = check.decision_problem()
-            findings = [problem] if check.decisions < len(check.mismatched) else []
-            return output(args, result(0, "Форма прийнятна для здачі вимірів.", findings=findings,
-                                       mismatched=check.mismatched))
         outcome = result(0, "Форма прийнятна; позначки збігу й прийняті розбіжності вказані. "
                          "Це перевірка форми, а не змісту: живі числа й справжність згоди не перевірено.")
         return output(args, outcome)

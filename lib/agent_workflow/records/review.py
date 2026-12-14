@@ -3,42 +3,63 @@ from __future__ import annotations
 
 import re
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime
 
 from ..paths import valid_task_id
 from .criteria import prose_lines
-from .documents import RecordError, check_document, meaningful_human_reply, normalize_record_name, placeholders, result
+from .documents import (RecordError, check_document, meaningful_human_reply, normalize_record_name,
+                        placeholders, result, undecorated_record_name)
 
 KINDS = "Вид роботи за ревʼю"
 SUBJECT = "Предмет ревʼю"
 HUMAN_WORD = "Слово людини"
-REVIEW_FIELDS = {KINDS, SUBJECT, HUMAN_WORD, "Ревʼю дослівно"}
-FIELD = re.compile(r"^ {0,3}([^\s:][^:]*):[ \t]*(.*)$")
-WORD = re.compile(r"«([^«»]+)»\s+\(([0-9]{2}\.[0-9]{2} [0-9]{2}:[0-9]{2})\)")
+OWNER_WORD = "Слово власника"
+FIELD_FORMS = {
+    KINDS: "виправлення",
+    SUBJECT: "report-12",
+    "PR": "team/reports#8",
+    "Ревʼю дослівно": "«Підсумок повторює рядок»",
+    "Розбір зауваження": "review.md",
+    HUMAN_WORD: "«ОК» (14.02 10:15)",
+    OWNER_WORD: "«ОК» (14.02 10:15)",
+}
+FIELD_NAMES = {name.casefold().replace("ʼ", ""): name for name in FIELD_FORMS}
+WORD = re.compile(r"«(.*)»\s+\(([0-9]{2}\.[0-9]{2} [0-9]{2}:[0-9]{2})\)")
 GITHUB_PULL = re.compile(r"https://github\.com/([a-z0-9-]+)/([a-z0-9_.-]+)/pull/([0-9]+)/?")
 SHORT_PULL = re.compile(r"([a-z0-9-]+)/([a-z0-9_.-]+)#([0-9]+)")
 INDEX_ENTRY = re.compile(r"^-[ \t]+\[.*<!-- agent-workflow:task:([^ ]+) -->[ \t]*$")
 
 
+@dataclass(frozen=True)
+class ReviewField:
+    value: str
+    line: int
+    exact: bool
+
+
 def review_fields(text):
     fields = defaultdict(list)
-    for _, line in prose_lines(text):
-        if (match := FIELD.fullmatch(line)) and (label := normalize_record_name(match[1])) in REVIEW_FIELDS:
-            fields[label].append(match[2].strip())
+    for number, line in prose_lines(text):
+        label, colon, value = line.partition(":")
+        plain = undecorated_record_name(label).casefold().replace("ʼ", "")
+        if plain in FIELD_NAMES:
+            name = FIELD_NAMES[plain]
+            exact = bool(colon and not label[0].isspace() and normalize_record_name(label) == name)
+            fields[name].append(ReviewField(value.strip(), number, exact))
     return fields
 
 
-def review_subject(fields):
-    kinds = fields[KINDS]
-    if (not kinds and not fields[SUBJECT]) or kinds in (["повторний прохід"], ["звичайна робота"]):
-        return None
-    if kinds != ["виправлення"]:
-        raise RecordError('Залиши один рядок "Вид роботи за ревʼю:" зі значенням "виправлення", '
-                          '"повторний прохід" або "звичайна робота".')
-    subjects = fields[SUBJECT]
-    if len(subjects) != 1 or not subjects[0] or subjects[0].startswith("—") or any(placeholders(subjects[0])):
-        raise RecordError('Для виправлення заповни один рядок "Предмет ревʼю:" сталим посиланням або ID роботи.')
-    value = subjects[0]
+def check_field_forms(fields):
+    defect = min(((field.line, name) for name, values in fields.items() for field in values if not field.exact),
+                 default=None)
+    if defect is not None:
+        number, name = defect
+        raise RecordError(f'Не розпізнано поле "{name}:" у рядку {number}. '
+                          f'Почни рядок так: `{name}: {FIELD_FORMS[name]}`. Підстав свої дані.')
+
+
+def subject_key(value):
     pull = GITHUB_PULL.fullmatch(value.lower()) or SHORT_PULL.fullmatch(value.lower())
     if pull:
         owner, repository, number = pull.groups()
@@ -46,8 +67,27 @@ def review_subject(fields):
     return value
 
 
-def valid_human_word(values):
-    match = WORD.fullmatch(values[0]) if len(values) == 1 else None
+def review_subject(fields):
+    kinds = fields.get(KINDS, [])
+    values = [field.value for field in kinds]
+    if set(fields) <= {"PR"} or values in (["повторний прохід"], ["звичайна робота"]):
+        return None
+    if values != ["виправлення"]:
+        number = kinds[-1].line if kinds else min(field.line for group in fields.values() for field in group)
+        raise RecordError(f'Не розпізнано вид роботи за ревʼю в рядку {number}. Залиши один рядок '
+                          '"Вид роботи за ревʼю:" зі значенням "виправлення", "повторний прохід" або "звичайна робота".')
+    subjects = fields.get(SUBJECT, [])
+    if len(subjects) != 1:
+        raise RecordError('Для виправлення заповни один рядок "Предмет ревʼю:" сталим посиланням або ID роботи.')
+    value = subjects[0].value
+    if not value or value.startswith("—") or any(placeholders(value)):
+        raise RecordError(f'Не розпізнано "Предмет ревʼю:" у рядку {subjects[0].line}. '
+                          'Заповни поле сталим посиланням або ID роботи.')
+    return subject_key(value)
+
+
+def valid_human_word(value):
+    match = WORD.fullmatch(value)
     if not match or not meaningful_human_reply(match[1]):
         return False
     try:
@@ -81,14 +121,16 @@ def earlier_tasks(snapshot, task_id):
 
 def check_review_rounds(snapshot, task_id, text):
     fields = review_fields(text)
+    check_field_forms(fields)
     subject = review_subject(fields)
     if subject is None:
         return result()
     checked = check_document(text, "brief", task_id + "-brief")
     if checked["code"]:
         return checked
-    if valid_human_word(fields[HUMAN_WORD]):
-        return result()
+    words = sorted(((field.line, name, field.value) for name in (HUMAN_WORD, OWNER_WORD)
+                    for field in fields.get(name, [])))
+    valid_word = len(words) == 1 and valid_human_word(words[0][2])
     rounds = []
     for name in earlier_tasks(snapshot, task_id):
         relative = f"records/{name}/brief.md"
@@ -99,16 +141,26 @@ def check_review_rounds(snapshot, task_id, text):
         other = check_document(raw.decode("utf-8"), "brief", name + "-brief")
         if other["code"] or other["header"]["status"] == "cancelled":
             continue
-        try:
-            other_subject = review_subject(review_fields(other["body"]))
-        except RecordError:
+        other_fields = review_fields(other["text"])
+        if not any(subject_key(field.value) == subject
+                   or (not field.exact and subject_key(field.value.strip("*_` \t")) == subject)
+                   for field in other_fields.get(SUBJECT, [])):
             continue
-        if other_subject == subject:
-            rounds.append(name)
-            if len(rounds) == 3:
-                break
-    if len(rounds) < 3:
+        try:
+            check_field_forms(other_fields)
+            if review_subject(other_fields) == subject:
+                rounds.append(name)
+        except RecordError as error:
+            return result(1, f"Підрахунок кіл ревʼю зупинено на `{relative}`. {error}")
+    if valid_word:
         return result()
-    return result(1, f"Для ревʼю {subject} уже є три кола виправлень ({', '.join(rounds)}). "
-                  "Після третього кола постав людині одне питання — звузити обіцянку чи змінити спосіб? "
-                  "Запиши її відповідь одним рядком Слово людини: «…» (ДД.ММ ГГ:ХХ).")
+    problems = []
+    if words:
+        number, name, _ = words[-1]
+        problems.append(f'Не розпізнано "{name}:" у рядку {number}. Запиши одне рішення, '
+                        f'наприклад `{name}: {FIELD_FORMS[name]}`, з дослівною відповіддю людини й часом.')
+    if len(rounds) >= 3:
+        problems.append(f"Для ревʼю {subject} уже є три кола виправлень ({', '.join(rounds[:3])}). "
+                        "Після третього кола постав людині одне питання — звузити обіцянку чи змінити спосіб? "
+                        "Запиши її відповідь одним рядком Слово людини: «…» (ДД.ММ ГГ:ХХ).")
+    return result(1, " ".join(problems)) if problems else result()
