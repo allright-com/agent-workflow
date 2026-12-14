@@ -82,6 +82,30 @@ class LiveCheckDocumentTest(IsolatedTestCase):
                 self.path.write_text(GOOD.replace("| так |", "| ні |") + words, encoding="utf-8")
                 self.assertEqual(self.command(self.path).returncode, 0)
 
+    def test_snapshot_and_decision_times_must_exist(self):
+        for stamp in ("42.15 48:93", "30.02 10:15", "29.02.2025 23:59", "01.01 24:00", "01.01 23:60"):
+            with self.subTest(snapshot=stamp):
+                self.path.write_text(GOOD.replace("30.10 10:15", stamp), encoding="utf-8")
+                checked = self.command("--form", self.path, "--json")
+                self.assertEqual(checked.returncode, 1, checked.stdout)
+                self.assertIn("Знято:", json.loads(checked.stdout)["errors"][0])
+            with self.subTest(decision=stamp):
+                text = GOOD.replace("| так |", "| ні |") + ACCEPTANCE.replace("30.10 10:20", stamp)
+                self.path.write_text(text, encoding="utf-8")
+                checked = self.command(self.path)
+                self.assertEqual(checked.returncode, 1, checked.stdout)
+                self.assertIn("Рядків рішення — 0", checked.stdout)
+
+    def test_short_nonempty_decision_with_a_leap_day_is_accepted(self):
+        for words, stamp in (("ОК", "29.02 00:00"), ("+", "29.02.2024 23:59"),
+                             ("Лишається «A | B | C | D»", "29.02.2024 23:59")):
+            with self.subTest(words=words, stamp=stamp):
+                decision = ACCEPTANCE.replace("Цю розбіжність приймаю", words).replace("30.10 10:20", stamp)
+                text = GOOD.replace("| так |", "| ні |").replace("30.10 10:15", stamp) + decision
+                self.path.write_text(text, encoding="utf-8")
+                checked = self.command(self.path)
+                self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+
     def test_each_mismatch_needs_its_own_decision(self):
         text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 8 | 9 | ні |\n\n"
         other = ACCEPTANCE.replace("Цю розбіжність приймаю", "Другий вимір приймаю")
@@ -92,6 +116,33 @@ class LiveCheckDocumentTest(IsolatedTestCase):
                 self.path.write_text(text + decisions, encoding="utf-8")
                 checked = self.command(self.path)
                 self.assertEqual(checked.returncode, code, checked.stdout + checked.stderr)
+
+    def test_optional_edge_pipes_keep_both_yes_and_no_rows_in_the_table(self):
+        for verdict in ("так", "ні"):
+            for edges in (("", "|"), ("|", ""), ("", "")):
+                with self.subTest(verdict=verdict, edges=edges):
+                    row = f"{edges[0]} час | 1 | 1 | {verdict} {edges[1]}\n"
+                    text = GOOD + row + ("| залишок | 2 | 3 | ні |\n" if verdict == "так" else "")
+                    self.path.write_text(text, encoding="utf-8")
+                    strict = self.command(self.path)
+                    self.assertEqual(strict.returncode, 1, strict.stdout)
+                    name = "залишок" if verdict == "так" else "час"
+                    reported = self.command("--form", self.path)
+                    self.assertEqual(reported.returncode, 0, reported.stdout)
+                    self.assertIn(name, reported.stdout)
+                    self.path.write_text(text + ACCEPTANCE, encoding="utf-8")
+                    self.assertEqual(self.command(self.path).returncode, 0)
+
+    def test_broken_measurement_table_reports_the_physical_line(self):
+        preface = "```md\nПриклад\nЩе рядок\n```\n\n"
+        document = GOOD.replace("| що |", preface + "| що |", 1)
+        number = document.count("\n") + 1
+        for interrupted in ("\n", "Рядок без роздільників\n", "залишок | 2 | ні\n"):
+            with self.subTest(interrupted=interrupted):
+                self.path.write_text(document + interrupted + "| решта | 2 | 3 | ні |\n", encoding="utf-8")
+                checked = self.command("--form", self.path, "--json")
+                self.assertEqual(checked.returncode, 1, checked.stdout)
+                self.assertIn(f"рядку {number}", json.loads(checked.stdout)["errors"][0])
 
     def test_researcher_form_reports_pending_mismatches_and_checks_document_shape(self):
         text = GOOD.replace("| так |", "| ні |") + "| другий вимір | 8 | 9 | ні |\n\n" + ACCEPTANCE
@@ -108,14 +159,39 @@ class LiveCheckDocumentTest(IsolatedTestCase):
         self.assertEqual(self.command("--form", self.path).returncode, 1)
 
     def test_following_measurement_tables_count_and_other_tables_do_not(self):
-        text = GOOD + "\n| джерело | час | версія | статус |\n|---|---|---|---|\n| API | 8 | 9 | ні |\n"
-        self.path.write_text(text, encoding="utf-8")
-        self.assertEqual(self.command(self.path).returncode, 0)
-        table = "\n| що | живе | у нас | збіг |\n|---|---|---|---|\n| другий вимір | 8 | 9 | ні |\n"
-        self.path.write_text(text + table, encoding="utf-8")
-        self.assertEqual(self.command(self.path).returncode, 1)
-        self.path.write_text(text + table + "\n" + ACCEPTANCE, encoding="utf-8")
-        self.assertEqual(self.command(self.path).returncode, 0)
+        other = "| джерело | час | версія | статус |\n|---|---|---|---|\n| API | 8 | 9 | ні |\n"
+        table = "що | живе | у нас | збіг\n---|---|---|---\nдругий вимір | 8 | 9 | ні\n"
+        for gap in ("", "\n"):
+            with self.subTest(gap=gap):
+                text = GOOD + gap + other
+                self.path.write_text(text, encoding="utf-8")
+                self.assertEqual(self.command(self.path).returncode, 0)
+                self.path.write_text(text + gap + table, encoding="utf-8")
+                self.assertEqual(self.command(self.path).returncode, 1)
+                self.path.write_text(text + gap + table + "\n" + ACCEPTANCE, encoding="utf-8")
+                self.assertEqual(self.command(self.path).returncode, 0)
+
+    def test_form_outputs_every_mismatched_measurement(self):
+        names = [f"вимір-{index:02d}" for index in range(1, 46)]
+        rows = "".join(f"| {name} | 2 | 3 | ні |\n" for name in names)
+        self.path.write_text(GOOD + rows, encoding="utf-8")
+        plain = self.command("--form", self.path)
+        self.assertEqual(plain.returncode, 0, plain.stdout)
+        with self.subTest(output="text"):
+            self.assertIn(", ".join(names), plain.stdout)
+        report = self.command("--form", self.path, "--json")
+        self.assertEqual(report.returncode, 0, report.stdout)
+        with self.subTest(output="json"):
+            self.assertEqual(json.loads(report.stdout).get("mismatched"), names)
+        claim = f"Стенд atlas готовий на dev. Доказ `{self.path.name}`."
+        _, diagnostics = live_check.assess_claims(claim, self.path.parent)
+        with self.subTest(output="short diagnostic"):
+            self.assertIn(f"всіх {len(names)} вимірів", diagnostics[0])
+            self.assertIn(str(self.path), diagnostics[0])
+        self.path.write_text(GOOD + rows + ACCEPTANCE * len(names), encoding="utf-8")
+        report = self.command("--form", self.path, "--json")
+        self.assertEqual(report.returncode, 0, report.stdout)
+        self.assertEqual(json.loads(report.stdout).get("mismatched"), names)
 
     def test_legacy_document_without_scope_still_passes_form(self):
         self.path.write_text(GOOD.replace("Предмет: стенд atlas; середовище: dev\n", ""), encoding="utf-8")

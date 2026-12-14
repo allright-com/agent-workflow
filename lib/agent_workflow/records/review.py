@@ -12,8 +12,11 @@ from .documents import FILLER, RecordError, check_document, result
 KINDS = "Вид роботи за ревʼю"
 SUBJECT = "Предмет ревʼю"
 HUMAN_WORD = "Слово людини"
-FIELD = re.compile(r"^ {0,3}(Вид роботи за ревʼю|Предмет ревʼю|Слово людини):[ \t]*(.*)$")
+REVIEW_FIELDS = {KINDS, SUBJECT, HUMAN_WORD}
+APOSTROPHES = str.maketrans("’'", "ʼʼ")
+FIELD = re.compile(r"^ {0,3}([^:]+):[ \t]*(.*)$")
 WORD = re.compile(r"«([^«»]+)»\s+\(([0-9]{2}\.[0-9]{2} [0-9]{2}:[0-9]{2})\)")
+EMPTY_WORD = re.compile(r"""[\s.…"'‘’“”„ʼ]+""")
 GITHUB_PULL = re.compile(r"https://github\.com/([a-z0-9-]+)/([a-z0-9_.-]+)/pull/([0-9]+)/?")
 SHORT_PULL = re.compile(r"([a-z0-9-]+)/([a-z0-9_.-]+)#([0-9]+)")
 INDEX_ENTRY = re.compile(r"^-[ \t]+\[.*<!-- agent-workflow:task:([^ ]+) -->[ \t]*$")
@@ -22,8 +25,8 @@ INDEX_ENTRY = re.compile(r"^-[ \t]+\[.*<!-- agent-workflow:task:([^ ]+) -->[ \t]
 def review_fields(text):
     fields = defaultdict(list)
     for _, line in prose_lines(text):
-        if match := FIELD.fullmatch(line):
-            fields[match[1]].append(match[2].strip())
+        if (match := FIELD.fullmatch(line)) and (label := match[1].translate(APOSTROPHES)) in REVIEW_FIELDS:
+            fields[label].append(match[2].strip())
     return fields
 
 
@@ -47,7 +50,7 @@ def review_subject(fields):
 
 def valid_human_word(values):
     match = WORD.fullmatch(values[0]) if len(values) == 1 else None
-    if not match or not match[1].strip() or FILLER.search(match[1]):
+    if not match or EMPTY_WORD.fullmatch(match[1]) or FILLER.search(match[1]):
         return False
     try:
         datetime.strptime("2000." + match[2], "%Y.%d.%m %H:%M")

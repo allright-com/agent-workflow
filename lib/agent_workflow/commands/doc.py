@@ -46,7 +46,8 @@ def run(args):
         if args.form:
             problem = check.decision_problem()
             findings = [problem] if check.decisions < len(check.mismatched) else []
-            return output(args, result(0, "Форма прийнятна для здачі вимірів.", findings=findings))
+            return output(args, result(0, "Форма прийнятна для здачі вимірів.", findings=findings,
+                                       mismatched=check.mismatched))
         outcome = result(0, "Форма прийнятна; позначки збігу й прийняті розбіжності вказані. "
                          "Це перевірка форми, а не змісту: живі числа й справжність згоди не перевірено.")
         return output(args, outcome)

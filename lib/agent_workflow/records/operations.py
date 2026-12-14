@@ -336,9 +336,6 @@ def task_transition(root, task_id, action, evidence=None, reason=None, authority
             checked = check_brief(brief["text"], task_id + "-brief")
             if checked["code"]:
                 return checked
-            review = check_review_rounds(snapshot, task_id, brief["text"])
-            if review["code"]:
-                return review
         if action in ("submit", "accept"):
             if submitted is None:
                 raise RecordError("Здачі ще немає: запиши records/{}/delivery.md за шаблоном templates/delivery.md з теки "
@@ -346,6 +343,10 @@ def task_transition(root, task_id, action, evidence=None, reason=None, authority
             checked = check_delivery(submitted["text"], brief["text"], task_id + "-delivery")
             if checked["code"]:
                 return checked
+        if action in ("start", "submit", "accept"):
+            review = check_review_rounds(snapshot, task_id, brief["text"])
+            if review["code"]:
+                return review
         if action in ("return", "cancel"):
             _required(reason, "--reason")
         if action == "cancel":

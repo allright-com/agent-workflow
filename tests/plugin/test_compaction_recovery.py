@@ -224,6 +224,18 @@ class RecoveryTest(CompactionCase):
         self.set_role("researcher", self.topic, TASK, session=SESSION)
         self.assertNotIn("duplicate rows", self.compact())
 
+    def test_review_closure_needs_an_evidence_pointer(self):
+        for proof, open_review in (("ще ні", True), ("—", True), ("виправлено", True), ("2/3", True),
+                                   ("[доказ](<шлях>)", True), ("[доказ](...)", True),
+                                   ("[доказ](checks.md)", False), ("[акт](#рішення)", False),
+                                   ("[доказ](<check results.md>)", False),
+                                   ("`logs/checks.txt:12`", False), ("коміт a1b2c3d", False),
+                                   ("акт records/report-1/acceptance.md", False)):
+            with self.subTest(proof=proof):
+                self.brief.write_text(finding("review.md", "duplicate rows", "one report", f"Закрито: {proof}"),
+                                      encoding="utf-8")
+                self.assertEqual("duplicate rows" in self.compact(), open_review)
+
     def test_tight_cap_keeps_review_and_saved_message_pointers(self):
         os.environ["CLAUDE_PLUGIN_OPTION_SAVE_PASTES"] = "true"
         self.brief.write_text(finding("review.md", "duplicate rows", "current report"), encoding="utf-8")

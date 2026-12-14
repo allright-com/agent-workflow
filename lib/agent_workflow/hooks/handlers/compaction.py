@@ -5,6 +5,7 @@ session state file from records/state/ when one names this session or this task.
 """
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import List, Optional
 
@@ -12,7 +13,7 @@ from agent_workflow import paths
 from agent_workflow.compact_words import clip_recovery, recent_words, recovery_with_words, redact_secrets
 from agent_workflow.hooks.handlers import pastes
 from agent_workflow.records.criteria import prose_lines
-from agent_workflow.records.documents import FILLER, RecordError
+from agent_workflow.records.documents import RecordError
 from agent_workflow.records.storage import read_bytes
 
 EVENTS = ("PreCompact", "SessionStart")
@@ -23,6 +24,14 @@ STATE_LIMIT = 3000
 SCAN_BYTES = 65536
 REVIEW_HEADING = "### Зауваження ревʼю"
 REVIEW_FIELDS = ("Джерело", "Загроза", "Межа обіцянки")
+CLOSURE_TOKEN = re.compile(r"\[[^\]]+\]\(([^)]*)\)|`([^`]*)`|([^\s`]+)")
+LINK_TARGET = re.compile(r"(?=[^\s<>]*\w)[^\s<>]+")
+CLOSURE_POINTER = re.compile(
+    r"[0-9a-f]{7,64}|https?://[^\s<>]+|"
+    r"(?=[\w./~ -]*[^\W\d_])"
+    r"(?:/?(?:[\w.~ -]+/)+[\w. -]+|/[\w. -]+|[\w. -]+\.[^\W\d_][\w-]*)(?::[0-9]+|#[\w.-]+)?",
+    re.I,
+)
 FIELD_LIMIT = 180
 SUMMARY = (
     "Підсумок пиши мовою, якою з тобою говорить людина; код, команди, шляхи, ідентифікатори й цитати лишай дослівно.\n"
@@ -87,6 +96,17 @@ def review_sections(text: str):
         yield current
 
 
+def has_closure_pointer(value: str) -> bool:
+    for link, code, plain in CLOSURE_TOKEN.findall(value):
+        link = link.strip()
+        if LINK_TARGET.fullmatch(link):
+            return True
+        target = link.removeprefix("<").removesuffix(">") if link else (code or plain).strip().rstrip(".,;")
+        if CLOSURE_POINTER.fullmatch(target):
+            return True
+    return False
+
+
 def open_reviews(topic: Path):
     reviews = []
     for brief in sorted((topic / "records").glob("*/brief.md")):
@@ -98,8 +118,7 @@ def open_reviews(topic: Path):
         except (OSError, UnicodeError, RecordError):
             continue
         for number, fields in review_sections(body):
-            proof = fields.get("Закрито", "")
-            if proof and proof not in ("—", "-") and not FILLER.fullmatch(proof):
+            if has_closure_pointer(fields.get("Закрито", "")):
                 continue
             details = []
             for label in REVIEW_FIELDS:

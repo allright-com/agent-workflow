@@ -76,6 +76,15 @@ class ReadinessStopTest(IsolatedTestCase):
         self.path.write_text(text + decision, encoding="utf-8")
         self.assertIsNone(self.stop("Стенд atlas готовий на dev. Доказ `LIVE_CHECK_stand.md`."))
 
+    def test_an_unbordered_row_cannot_hide_a_mismatch_from_stop(self):
+        text = GOOD + "| час | 1 | 1 | так\nзалишок | 2 | 3 | ні |\n"
+        self.path.write_text(text, encoding="utf-8")
+        claim = "Стенд atlas готовий на dev. Доказ `LIVE_CHECK_stand.md`."
+        self.assertEqual(live_check.claim_status(claim, self.topic), "unsupported")
+        self.assertIsNotNone(self.stop(claim))
+        self.path.write_text(text + ACCEPTANCE, encoding="utf-8")
+        self.assertIsNone(self.stop(claim))
+
     def test_cited_subject_kind_uses_strict_form_and_literal_coordinates(self):
         good = GOOD.replace("стенд atlas", "панель atlas").replace(
             "середовище: dev", "середовище: dev; версія: RC-2; зріз: Sample-A")

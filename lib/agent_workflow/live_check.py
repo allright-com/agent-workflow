@@ -8,14 +8,17 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
 from typing import Optional
 
 HEADER = ("що", "живе", "у нас", "збіг")
+DIVIDER_CELL = re.compile(r":?-{3,}:?")
 FILE_NAME = re.compile(r"(?:~|/)?[\w./-]*LIVE_CHECK_[\w.-]+\.md")
+TIMESTAMP = r"[0-9]{1,2}\.[0-9]{2}(?:\.[0-9]{4})?[^\S\n]+[0-9]{1,2}:[0-9]{2}"
+SNAPSHOT_TIME = re.compile(rf"[^\S\n]*({TIMESTAMP})(?=[^\S\n]|$)")
 HUMAN_ACCEPTED = re.compile(
-    r"^Розбіжність прийня(?:в власник|ла людина):[^\S\n]*«([^«»\n]{3,})»[^\S\n]*"
-    r"\(\d{1,2}\.\d{2}(?:\.\d{4})? \d{1,2}:\d{2}\)[^\S\n]*$"
+    rf"^Розбіжність прийня(?:в власник|ла людина):[^\S\n]*«(.+)»[^\S\n]*\(({TIMESTAMP})\)[^\S\n]*$"
 )
 UNCHECKED = re.compile(r"(?i)на\s+живому\s+не\s+звірен|не\s+звірен\w*\s+з\s+живим|звірки\s+з\s+живим\s+(?:ще\s+)?немає")
 READY = re.compile(
@@ -88,19 +91,24 @@ class LiveCheck:
     mismatched: list[str]
     decisions: int = 0
 
-    def decision_problem(self):
+    def decision_problem(self, *, diagnostic_file=None):
         count = len(self.mismatched)
         if self.decisions == count:
             return None
         detail = f"Рядків рішення — {self.decisions}, розбіжностей — {count}."
-        if self.mismatched:
-            detail += ' Виміри зі збігом "ні" — ' + ', '.join(self.mismatched)[:300] + '.'
+        names = ", ".join(self.mismatched)
+        if diagnostic_file is not None and len(names) > 300:
+            return detail + f" Назви всіх {count} вимірів — у файлі `{diagnostic_file}`."
+        if names:
+            detail += f' Виміри зі збігом "ні" — {names}.'
         return detail
 
-    def readiness_errors(self):
-        problem = self.decision_problem()
-        if self.errors or problem is None:
+    def readiness_errors(self, *, diagnostic_file=None):
+        if self.errors:
             return self.errors
+        problem = self.decision_problem(diagnostic_file=diagnostic_file)
+        if problem is None:
+            return []
         return [problem + ' Для кожного "ні" потрібен окремий рядок рішення людини.']
 
 
@@ -147,24 +155,66 @@ def scope_header(text):
     return Scope(subject, env, fields.get("версія"), fields.get("зріз")), []
 
 
-def rows_of(text):
-    rows = []
-    in_table = in_measurements = False
-    for line in text.splitlines():
+def table_cells(line):
+    return [cell.strip() for cell in line.strip().removeprefix("|").removesuffix("|").split("|")]
+
+
+def measurements_of(text):
+    lines = text.splitlines()
+    mismatched, problems = [], []
+    in_measurements = has_header = has_rows = False
+    interrupted_at = None
+    for index, line in enumerate(lines):
+        number = index + 1
         line = line.strip()
-        if not (line.startswith("|") and line.endswith("|")):
-            in_table = in_measurements = False
+        cells = table_cells(line)
+        if tuple(cell.lower() for cell in cells) == HEADER:
+            has_header = in_measurements = True
+            interrupted_at = None
             continue
-        cells = [cell.strip() for cell in line[1:-1].split("|")]
-        if not in_table:
-            in_table = True
-            in_measurements = tuple(cell.lower() for cell in cells) == HEADER
-            if in_measurements and not rows:
-                rows.append(cells)
+        if not in_measurements:
             continue
-        if in_measurements and not all(re.fullmatch(r":?-{3,}:?", cell) for cell in cells):
-            rows.append(cells)
-    return rows
+        divider = "|" in line and all(DIVIDER_CELL.fullmatch(cell) for cell in cells)
+        verdict = cells[-1].lower()
+        has_verdict = verdict in ("так", "ні")
+        if not divider and (interrupted_at is not None or not has_verdict) and number < len(lines):
+            following = table_cells(lines[index + 1])
+            if ("|" in line and "|" in lines[index + 1] and len(following) == len(cells)
+                    and all(DIVIDER_CELL.fullmatch(cell) for cell in following)):
+                in_measurements = False
+                continue
+        looks_like_row = "|" in line and (line.startswith("|") or line.endswith("|") or has_verdict
+                                          or len(cells) >= len(HEADER))
+        if not looks_like_row or HUMAN_ACCEPTED.fullmatch(line):
+            if interrupted_at is None:
+                interrupted_at = number
+            continue
+        if interrupted_at is not None:
+            problems.append(f"Таблицю вимірів розірвано в рядку {interrupted_at}.")
+            interrupted_at = None
+        if divider and len(cells) == len(HEADER):
+            continue
+        has_rows = True
+        if len(cells) != len(HEADER) or not has_verdict:
+            problems.append(f'Вкажи чотири клітинки зі збігом "так" або "ні" в рядку {number}.')
+        elif verdict == "ні":
+            mismatched.append(cells[0])
+    if not has_header:
+        problems.append("Додай таблицю із заголовком | що | живе | у нас | збіг |.")
+    elif not has_rows:
+        problems.append("Додай до таблиці принаймні один рядок виміру.")
+    return mismatched, problems
+
+
+def valid_timestamp(value):
+    date, clock = value.split()
+    if date.count(".") == 1:
+        date += ".2000"  # A yearless date may fall on February 29.
+    try:
+        datetime.strptime(f"{date} {clock}", "%d.%m.%Y %H:%M")
+    except ValueError:
+        return False
+    return True
 
 
 def inspect(path):
@@ -178,21 +228,14 @@ def inspect(path):
         problems.append('Почни файл із заголовка "# Звірка з живим: <предмет>".')
     if not re.search(r"(?m)^Живе джерело:[^\S\n]*\S", text):
         problems.append('Заповни рядок "Живе джерело:".')
-    if not re.search(r"(?m)^Знято:[^\S\n]*\d{1,2}\.\d{2}(?:\.\d{4})?[^\S\n]+\d{1,2}:\d{2}", text):
-        problems.append('Заповни рядок "Знято:" у форматі ДД.ММ ГГ:ХХ.')
-    rows = rows_of(text)
-    if not rows:
-        problems.append("Додай таблицю із заголовком | що | живе | у нас | збіг |.")
-    elif len(rows) == 1:
-        problems.append("Додай до таблиці принаймні один рядок виміру.")
-    mismatched = []
-    for cells in rows[1:]:
-        verdict = cells[-1].lower() if len(cells) == 4 else ""
-        if verdict not in ("так", "ні"):
-            problems.append(f'Вкажи збіг "так" або "ні" у рядку «{" | ".join(cells)[:80]}».')
-        elif verdict == "ні":
-            mismatched.append(cells[0])
-    decisions = sum(1 for line in text.splitlines() if (match := HUMAN_ACCEPTED.fullmatch(line)) and match[1].strip())
+    snapshots = re.findall(r"(?m)^Знято:([^\n]*)", text)
+    if not snapshots or not all((stamp := SNAPSHOT_TIME.match(value)) and valid_timestamp(stamp[1])
+                                for value in snapshots):
+        problems.append('Заповни рядок "Знято:" календарною датою й часом у форматі ДД.ММ ГГ:ХХ.')
+    mismatched, table_problems = measurements_of(text)
+    problems.extend(table_problems)
+    decisions = sum(1 for line in text.splitlines() if (match := HUMAN_ACCEPTED.fullmatch(line))
+                    and match[1].strip() and valid_timestamp(match[2]))
     return LiveCheck(scope, problems, mismatched, decisions)
 
 
@@ -219,6 +262,8 @@ def prose_from_fences(text, retain_plain=True):
             lines.append("\n")
         elif fence is None or keep:
             lines.append(line)
+        elif not retain_plain:
+            lines.append("\n")
     return "".join(lines)
 
 
@@ -361,7 +406,7 @@ def check_scopes(text, cwd):
             kind = check.scope.subject.split()[0]
             if not SUBJECT.fullmatch(kind):
                 other_kinds.add(kind)
-        problems = check.readiness_errors()
+        problems = check.readiness_errors(diagnostic_file=path)
         if problems:
             failing.append(f"{path.name}: {problems[0]}")
         elif check.scope:

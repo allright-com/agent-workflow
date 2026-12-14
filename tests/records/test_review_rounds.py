@@ -8,7 +8,7 @@ import sys
 from tests.plugin.helpers import IsolatedTestCase, ROOT
 from tests.plugin.test_commands import FakeClaude, call
 from tests.plugin.test_coordinator import run
-from tests.records.support import fill_brief
+from tests.records.support import fill_brief, write_delivery
 
 from agent_workflow import records
 from agent_workflow.hooks import coordinator
@@ -21,7 +21,7 @@ class ReviewRoundsTest(IsolatedTestCase):
         initialized = records.topic_init(self.topic, "Навчальні звіти", "lead", prefix="report")
         self.assertEqual(initialized["code"], 0, initialized)
 
-    def brief(self, number, subject, kind="виправлення"):
+    def brief(self, number, subject, kind="виправлення", *, apostrophe="ʼ"):
         task = f"report-{number}"
         path = self.topic / "records" / task / "brief.md"
         path.parent.mkdir()
@@ -29,9 +29,9 @@ class ReviewRoundsTest(IsolatedTestCase):
                         encoding="utf-8")
         fill_brief(self.topic, task)
         source = path.read_text(encoding="utf-8")
-        fields = f"Вид роботи за ревʼю: {kind}\n" if kind else ""
+        fields = f"Вид роботи за рев{apostrophe}ю: {kind}\n" if kind else ""
         if subject is not None:
-            fields += f"Предмет ревʼю: {subject}\n"
+            fields += f"Предмет рев{apostrophe}ю: {subject}\n"
         path.write_text(source.replace("## Що зробити\n\n", f"## Що зробити\n\n{fields}\n"), encoding="utf-8")
         return path
 
@@ -85,6 +85,76 @@ class ReviewRoundsTest(IsolatedTestCase):
         self.assertEqual(self.command("check", "report-5")["code"], 0)
         self.assertEqual(self.command("check", "report-6")["code"], 0)
         self.assertEqual(self.command("check", "report-4")["code"], 0)
+
+    def test_apostrophes_are_equivalent_only_in_field_names(self):
+        subject = "розділ-обʼєм"
+        for number, apostrophe in enumerate(("ʼ", "’", "'"), 1):
+            self.brief(number, subject, apostrophe=apostrophe)
+        fourth = self.brief(4, subject)
+        source = fourth.read_text(encoding="utf-8")
+        for apostrophe in ("ʼ", "’", "'"):
+            with self.subTest(apostrophe=apostrophe):
+                fourth.write_text(source.replace("ревʼю:", f"рев{apostrophe}ю:"), encoding="utf-8")
+                check = self.command("check", "report-4")
+                self.assertEqual(check["code"], 1, check)
+                self.assertIn("report-1, report-2, report-3", check["message"])
+        for literal in ("розділ-об’єм", "розділ-об'єм", "Розділ-обʼєм"):
+            with self.subTest(literal=literal):
+                fourth.write_text(source.replace(subject, literal), encoding="utf-8")
+                self.assertEqual(self.command("check", "report-4")["code"], 0)
+
+    def test_placeholder_with_a_valid_time_is_not_a_human_word(self):
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        fourth = self.brief(4, "sample")
+        source = fourth.read_text(encoding="utf-8")
+        for quote in ('«…»', '«...»', '« "" »', '«»', '""', '«Змінюємо…»'):
+            with self.subTest(quote=quote):
+                fourth.write_text(source + f"\nСлово людини: {quote} (14.02 10:15)\n", encoding="utf-8")
+                check = self.command("check", "report-4")
+                self.assertEqual(check["code"], 0 if quote == '«Змінюємо…»' else 1, check)
+
+    def test_submit_checks_the_review_limit_even_without_start(self):
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        fourth = self.brief(4, "sample")
+        (self.topic / "work" / "report-4").mkdir(parents=True)
+        write_delivery(self.topic, "report-4")
+        before = fourth.read_bytes()
+        check = self.command("check", "report-4", "--delivery")
+        self.assertEqual(check["code"], 1, check)
+        refused = self.command("submit", "report-4")
+        self.assertEqual(refused["code"], 1, refused)
+        self.assertEqual(refused["message"], check["message"])
+        self.assertEqual(fourth.read_bytes(), before)
+        self.assertFalse((fourth.parent / "history").exists())
+
+        fourth.write_bytes(before + "\nСлово людини: «Змінюємо спосіб» (14.02 10:15)\n".encode())
+        self.assertEqual(self.command("submit", "report-4")["status"], "submitted")
+        self.assertEqual(self.command("accept", "report-4", "--evidence", "Звірено")["status"], "closed")
+        self.assertTrue((fourth.parent / "acceptance.md").is_file())
+
+    def test_accept_checks_a_manually_submitted_brief_and_allows_return_and_cancel(self):
+        for number in (1, 2, 3):
+            self.brief(number, "sample")
+        fourth = self.brief(4, "sample")
+        (self.topic / "work" / "report-4").mkdir(parents=True)
+        write_delivery(self.topic, "report-4")
+        before = fourth.read_bytes().replace(b'status: "ready"', b'status: "submitted"')
+        fourth.write_bytes(before)
+        check = self.command("check", "report-4", "--delivery")
+        self.assertEqual(check["code"], 1, check)
+        refused = self.command("accept", "report-4", "--evidence", "Звірено")
+        self.assertEqual(refused["code"], 1, refused)
+        self.assertEqual(refused["message"], check["message"])
+        self.assertEqual(fourth.read_bytes(), before)
+        self.assertFalse((fourth.parent / "acceptance.md").exists())
+        self.assertFalse((fourth.parent / "history").exists())
+
+        returned = self.command("return", "report-4", "--reason", "Потрібне рішення")
+        self.assertEqual(returned["status"], "running")
+        cancelled = self.command("cancel", "report-4", "--reason", "Знято", "--authority", "Рішення людини")
+        self.assertEqual(cancelled["status"], "cancelled")
 
     def test_a_fix_must_name_one_subject(self):
         for number, subject in enumerate((None, "", "sample\nПредмет ревʼю: other"), 1):
@@ -192,6 +262,9 @@ class ReviewRoundsTest(IsolatedTestCase):
         self.assertIn("records/report-4/brief.md:", context)
         self.assertIn("Джерело: [запис рецензента](review.md#rows) · Загроза: підсумок містить дублікати рядків"
                       " · Межа обіцянки: поточний звіт", context)
+        self.assertIn("`Закрито: ще ні`", template)
+        fourth.write_text(original + "\n" + open_example + "Закрито: ще ні\n", encoding="utf-8")
+        self.assertIn("Відкриті зауваження ревʼю:", run("SessionStart", event, modules))
 
         fourth.write_text(original + "\n" + example, encoding="utf-8")
         self.assertNotIn("Відкриті зауваження ревʼю:", run("SessionStart", event, modules))
